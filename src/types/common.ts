@@ -119,11 +119,29 @@ export interface ModelsResponse {
 // Parsers: light runtime validation of API responses (the TS counterpart of the pydantic models).
 // ---------------------------------------------------------------------------
 
-function asRecord(value: unknown, what: string): Record<string, unknown> {
+/** The value as an object, or a `TypeError` naming `what`. @internal */
+export function asRecord(value: unknown, what: string): Record<string, unknown> {
   if (!isPlainObject(value)) {
     throw new TypeError(`Invalid ${what}: expected an object, got ${value === null ? 'null' : typeof value}`);
   }
   return value;
+}
+
+/**
+ * Coerce the numeric fields `keys` of `obj` in place (pydantic's lax `float` / `int`): numeric
+ * strings become numbers, an unusable value becomes `null`; absent and `null` fields are kept.
+ * @internal
+ */
+export function coerceNumbers(obj: Record<string, unknown>, keys: readonly string[]): void {
+  for (const key of keys) {
+    const v = obj[key];
+    if (v !== undefined && v !== null) obj[key] = toNumber(v) ?? null;
+  }
+}
+
+/** The value when it is an object, else `null` (PHP sends `[]` for empty objects). @internal */
+export function objectOrNull<T = Record<string, unknown>>(value: unknown): T | null {
+  return isPlainObject(value) ? (value as T) : null;
 }
 
 export function parseJobResult(value: unknown): JobResult {

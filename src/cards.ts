@@ -114,9 +114,15 @@ export function cardCache(http: HttpClient): CardCache {
 }
 
 function ingest(models: unknown, store: Map<string, Card>): void {
-  if (!Array.isArray(models)) return;
+  if (!Array.isArray(models)) {
+    // An unexpected shape is a failed fetch (logged, retried after the cooldown), not an empty catalogue.
+    throw new TypeError('Unexpected model catalogue response: missing data list');
+  }
   for (const model of models) {
-    if (!isPlainObject(model)) continue;
+    if (!isPlainObject(model)) {
+      // Like Python (`model.get` on a non-dict raises): the whole fetch fails, it is not half-cached.
+      throw new TypeError('Unexpected model catalogue response: a model entry is not an object');
+    }
     const slug = model.slug;
     if (typeof slug === 'string') {
       store.set(slug, isPlainObject(model.info) ? model.info : {});

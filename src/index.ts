@@ -1,9 +1,10 @@
 /** DeAPI TypeScript SDK — official client for the DeAPI distributed AI inference platform. */
 
+// Client and configuration
 export { DeapiClient } from './client.js';
 export type { ClientOptions, ClientConfig, FetchLike, Logger } from './config.js';
-export { HttpClient, parseRetryAfter } from './http.js';
-export type { RequestOptions, RequestFiles, FilePart, FormValue, QueryValue } from './http.js';
+export { HttpClient, normalizeFilePart, parseRetryAfter } from './http.js';
+export type { RequestOptions, RequestFiles, FilePart, FileTuple, FormValue, QueryValue } from './http.js';
 export { API_PREFIX, API_VERSION, DEFAULT_BASE_URL, ENDPOINTS } from './constants.js';
 export type { Operation } from './constants.js';
 export { VERSION } from './version.js';
@@ -17,24 +18,77 @@ export { fileFromPath, normalizeFile, normalizeFiles, guessContentType } from '.
 export type { FileInput, FileData, BinaryData, NormalizedFile } from './files.js';
 export type { WebhookParams } from './payload.js';
 
-// Realtime
+// Realtime (WebSocket)
 export { Realtime } from './realtime/index.js';
-export type { RealtimeOptions } from './realtime/index.js';
+export type {
+  JobRef,
+  ProgressCallback,
+  RealtimeEventsOptions,
+  RealtimeOptions,
+  RealtimeWaitOptions,
+  WebSocketConstructor,
+  WebSocketLike,
+} from './realtime/index.js';
+
+// Webhooks
+export { verifySignature, constructEvent, parseWebhookEvent, InvalidSignatureError } from './webhook.js';
+export type { WebhookEvent, WebhookEventData, JobPrice, VerifySignatureOptions, WebhookPayload } from './webhook.js';
 
 // Resources
+export { Images } from './resources/images.js';
+export type {
+  LoraWeight,
+  ImageGenerateParams,
+  ImageGeneratePriceParams,
+  ImageTransformParams,
+  ImageTransformPriceParams,
+  ImageUpscaleParams,
+  ImageUpscalePriceParams,
+  ImageRemoveBackgroundParams,
+  ImageRemoveBackgroundPriceParams,
+  ImageSizePriceParams,
+} from './resources/images.js';
+export { Video } from './resources/video.js';
+export type {
+  VideoGenerateParams,
+  VideoGeneratePriceParams,
+  VideoAnimateParams,
+  VideoAnimatePriceParams,
+  VideoFromAudioParams,
+  VideoFromAudioPriceParams,
+  VideoDescribeParams,
+  VideoDescribePriceParams,
+  VideoUpscaleParams,
+  VideoUpscalePriceParams,
+} from './resources/video.js';
+export { Audio } from './resources/audio.js';
+export type { SynthesizeParams, SynthesizePriceParams, ComposeParams, ComposePriceParams } from './resources/audio.js';
+export { Transcription } from './resources/transcription.js';
+export type { TranscriptionParams, TranscriptionPriceParams, GetTranscriptOptions } from './resources/transcription.js';
 export { Embeddings } from './resources/embeddings.js';
 export type { EmbeddingParams, EmbeddingPriceParams } from './resources/embeddings.js';
-export { Images } from './resources/images.js';
-export { Audio } from './resources/audio.js';
-export { Video } from './resources/video.js';
-export { Transcription } from './resources/transcription.js';
-export { Models } from './resources/models.js';
-export { Prompts } from './resources/prompts.js';
 export { OCR } from './resources/ocr.js';
+export type { OCRExtractParams, OCRExtractPriceParams } from './resources/ocr.js';
+export {
+  Prompts,
+  PROMPT_BOOSTER_TYPES,
+  PROMPT_BOOSTER_TYPES_REQUIRING_IMAGE,
+  parseEnhancePromptResult,
+} from './resources/prompts.js';
+export type {
+  PromptBoosterType,
+  EnhancePromptParams,
+  EnhancePromptPriceParams,
+  EnhancePromptResult,
+} from './resources/prompts.js';
+export { Models, MAX_PAGE_SIZE } from './resources/models.js';
+export type { ModelListParams, ModelFilterParams } from './resources/models.js';
 export { AccountResource } from './resources/account.js';
+export type { UsageParams, PageParams, DateInput } from './resources/account.js';
 export { KeysResource } from './resources/keys.js';
+export type { KeyCreateParams, KeyUpdateParams } from './resources/keys.js';
 
-// Types
+// Results and types
 export { JobStatus, InferenceType } from './types/enums.js';
 export {
   parseBalance,
@@ -56,6 +110,35 @@ export type {
   PriceResult,
   PromptBoost,
 } from './types/common.js';
+export {
+  parseTranscript,
+  parseTranscriptSegment,
+  parseTranscriptWord,
+  transcriptOutputFormat,
+} from './transcript.js';
+export type { Transcript, TranscriptSegment, TranscriptWord, ParseTranscriptOptions } from './transcript.js';
+export { parseVideoDescription } from './types/video.js';
+export type {
+  Text2VideoParams,
+  Img2VideoParams,
+  Aud2VideoParams,
+  VideoEvent,
+  VideoDescription,
+} from './types/video.js';
+export type { Text2AudioParams, Text2MusicParams, TtsMode } from './types/audio.js';
+export type { TranscribeParams, TimestampLevel } from './types/transcription.js';
+export { parseAccount, parseAutoTopUp, parsePayment, parsePaymentsPage, parseUsageReport } from './types/account.js';
+export type {
+  Account,
+  AutoTopUp,
+  Payment,
+  PaymentsPage,
+  UsageTotals,
+  UsageGroup,
+  UsageReport,
+} from './types/account.js';
+export { parseApiKey, parseApiKeyCreated, parseApiKeysPage } from './types/keys.js';
+export type { ApiKey, ApiKeyCreated, ApiKeysPage } from './types/keys.js';
 
 // Errors
 export {

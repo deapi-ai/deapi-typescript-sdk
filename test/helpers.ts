@@ -129,6 +129,21 @@ export function makeClient(
   return client;
 }
 
+/** Make the client's retry sleep instant and record every requested delay (ms). */
+export function recordSleeps(client: DeapiClient): number[] {
+  const sleeps: number[] = [];
+  client.http.sleep = async (ms: number) => {
+    sleeps.push(ms);
+  };
+  return sleeps;
+}
+
+/** A silent logger that records the warnings it receives. */
+export function captureLogger(): { warnings: string[]; logger: { warn: (m: string) => void; debug: () => void } } {
+  const warnings: string[] = [];
+  return { warnings, logger: { warn: (m: string) => void warnings.push(m), debug: () => {} } };
+}
+
 /** `{ data: { request_id } }` — the job-creating response. */
 export const submitted = (requestId = 'req-123'): MockResponse => ({ json: { data: { request_id: requestId } } });
 

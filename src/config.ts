@@ -80,7 +80,7 @@ export function readEnv(name: string): string | undefined {
 
 /** Only deAPI API v2 is supported; anything else is a configuration error. */
 export function checkApiVersion(value: string | undefined): string {
-  const version = (value ?? API_VERSION).trim().toLowerCase();
+  const version = (value || API_VERSION).trim().toLowerCase();
   if (version !== API_VERSION) {
     throw new Error(
       `Unsupported API version ${JSON.stringify(value)}: this SDK supports deAPI API ${API_VERSION} only. ` +
@@ -97,23 +97,30 @@ function checkNonNegative(name: string, value: number): number {
   return value;
 }
 
-/** Resolve {@link ClientOptions} + environment into a {@link ClientConfig}. */
+/**
+ * Resolve {@link ClientOptions} + environment into a {@link ClientConfig}.
+ *
+ * Like the Python SDK, an empty `apiKey` / `baseUrl` / `apiVersion` counts as unset and falls back
+ * to the environment, then to the default. The API key is a non-enumerable property, so it does not
+ * show up when the config (or the client) is logged or serialised.
+ */
 export function resolveConfig(options: ClientOptions = {}): ClientConfig {
-  const apiKey = (options.apiKey ?? readEnv('DEAPI_API_KEY') ?? '').trim();
+  const apiKey = (options.apiKey || readEnv('DEAPI_API_KEY') || '').trim();
   if (!apiKey) {
     throw new Error('API key is required. Pass apiKey or set the DEAPI_API_KEY environment variable.');
   }
-  const baseUrl = (options.baseUrl ?? readEnv('DEAPI_BASE_URL') ?? DEFAULT_BASE_URL).replace(/\/+$/, '');
-  return Object.freeze({
-    apiKey,
+  const baseUrl = (options.baseUrl || readEnv('DEAPI_BASE_URL') || DEFAULT_BASE_URL).replace(/\/+$/, '');
+  const config = {
     baseUrl,
     apiPrefix: API_PREFIX,
     timeout: checkNonNegative('timeout', options.timeout ?? DEFAULT_TIMEOUT_MS),
     maxRetries: Math.floor(checkNonNegative('maxRetries', options.maxRetries ?? DEFAULT_MAX_RETRIES)),
-    apiVersion: checkApiVersion(options.apiVersion ?? readEnv('DEAPI_API_VERSION')),
+    apiVersion: checkApiVersion(options.apiVersion || readEnv('DEAPI_API_VERSION')),
     fillModelDefaults: options.fillModelDefaults ?? parseFlag(readEnv('DEAPI_FILL_MODEL_DEFAULTS')),
     maxRetryAfter: checkNonNegative('maxRetryAfter', options.maxRetryAfter ?? DEFAULT_MAX_RETRY_AFTER_MS),
     userAgent: `deapi-sdk-ts/${VERSION}`,
     defaultHeaders: Object.freeze({ ...(options.defaultHeaders ?? {}) }),
-  });
+  };
+  Object.defineProperty(config, 'apiKey', { value: apiKey, enumerable: false, writable: false });
+  return Object.freeze(config) as ClientConfig;
 }

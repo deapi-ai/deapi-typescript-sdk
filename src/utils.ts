@@ -60,3 +60,11 @@ export function toNumber(value: unknown): number | undefined {
   }
   return undefined;
 }
+
+/**
+ * `Symbol.asyncDispose`, or the well-known registry symbol on runtimes that predate it
+ * (so `await using` works where supported and nothing breaks where it is not).
+ */
+export const asyncDisposeSymbol: typeof Symbol.asyncDispose =
+  (Symbol as { asyncDispose?: typeof Symbol.asyncDispose }).asyncDispose ??
+  (Symbol.for('Symbol.asyncDispose') as typeof Symbol.asyncDispose);

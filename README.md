@@ -1,0 +1,878 @@
+# DeAPI TypeScript SDK
+
+[![CI](https://github.com/deapi-ai/deapi-typescript-sdk/actions/workflows/ci.yml/badge.svg)](https://github.com/deapi-ai/deapi-typescript-sdk/actions/workflows/ci.yml)
+
+Official TypeScript / Node.js SDK for the [DeAPI](https://deapi.ai) distributed AI inference platform.
+API details live in the [DeAPI docs](https://docs.deapi.ai).
+
+Generate images, videos, audio, transcriptions, embeddings and more through a typed, promise-based
+interface. It is a port of the official Python SDK (`deapi-sdk` on GitHub) and behaves the same way,
+with JavaScript idioms where they differ (see [Differences from the Python SDK](#differences-from-the-python-sdk)).
+
+## Contents
+
+- [Features](#features)
+- [Installation](#installation)
+- [API keys](#api-keys)
+- [Quick start](#quick-start)
+- [Configuration](#configuration)
+- [Usage](#usage)
+- [Jobs and polling](#jobs-and-polling)
+- [Real-time updates (WebSocket)](#real-time-updates-websocket)
+- [Webhooks](#webhooks)
+- [Error handling](#error-handling)
+- [Retries](#retries)
+- [Files](#files)
+- [Extension points](#extension-points)
+- [TypeScript](#typescript)
+- [Runtime support](#runtime-support)
+- [Differences from the Python SDK](#differences-from-the-python-sdk)
+- [Examples](#examples)
+- [Development](#development)
+- [License](#license)
+
+## Features
+
+- **Image generation**: text-to-image, image edits (one or many sources), upscale, background removal
+- **Video generation**: text-to-video, image-to-video (keyframes or reference images/videos/audio), audio-to-video, upscale
+- **Video description**: timestamped events and scenes of a video
+- **Audio**: text-to-speech (with voice cloning), text-to-music (with a style reference)
+- **Transcription**: URLs and file uploads, plain-text or structured JSON transcripts
+- **Embeddings, OCR, prompt enhancement**
+- **Account and keys**: balance, usage, payments, API-key management (ADMIN keys)
+- **Job polling**: `await job.wait()` with exponential backoff, resumable after a timeout
+- **Real-time status**: live job progress over WebSocket, no extra dependency on Node.js 22+
+- **Precise errors**: every error carries the API's machine-readable `code`
+- **Safe auto-retry**: GETs retry on 429/5xx/network errors; job-creating POSTs never retry after a timeout or 5xx (no double charges)
+- **Model-card defaults**: `width`, `height`, `steps`, `fps`, `seed`, ... are optional; the SDK fills them from the model card
+- **Typed**: written in TypeScript, ships `.d.ts` for ESM and CommonJS
+- **Webhook verification**: HMAC-SHA256 signature check and event parsing
+- **Zero runtime dependencies**: uses the platform's `fetch`, `FormData`, `Blob` and `WebSocket`
+- **Explicit file handling**: `Blob`/`File`, `Buffer`/`Uint8Array`, `ArrayBuffer` or `fileFromPath()` (never a bare string path)
+
+## Installation
+
+```bash
+npm install deapi-sdk
+# or
+pnpm add deapi-sdk
+yarn add deapi-sdk
+```
+
+Requires Node.js 18.17 or newer. Real-time updates use the global `WebSocket` (Node.js 22+); on
+older versions install [`ws`](https://www.npmjs.com/package/ws) and pass it in (see
+[Real-time updates](#real-time-updates-websocket)).
+
+> Other npm packages with "deapi" in their name are not this SDK. Install `deapi-sdk`.
+
+## API keys
+
+Create a key in your [DeAPI dashboard](https://deapi.ai). Current keys look like
+`sk-dp-<id>-<secret>` (older `<id>|<secret>` keys keep working). Keep them out of source control:
+use an environment variable or a `.env` file (see [`.env.example`](.env.example)).
+
+Keys have a role. **ADMIN** keys can do everything. **API** keys run jobs but get a 403
+`insufficient_permissions` (`InsufficientPermissionsError`) on balance, account and key-management
+endpoints (`client.balance()`, `client.account`, and `client.keys` except `current()` /
+`currentUsage()`).
+
+Use the SDK on a server. Never ship an API key to a browser.
+
+## Quick start
+
+ESM / TypeScript:
+
+```ts
+import { DeapiClient } from 'deapi-sdk';
+
+const client = new DeapiClient({ apiKey: process.env.DEAPI_API_KEY });
+
+const job = await client.images.generate({
+  prompt: 'a cat floating in a nebula, photorealistic',
+  model: 'Flux1schnell',
+  width: 1024,
+  height: 1024,
+  seed: 42,
+});
+
+const result = await job.wait(); // polls with exponential backoff
+console.log(result.result_url);
+```
+
+CommonJS:
+
+```js
+const { DeapiClient } = require('deapi-sdk');
+
+async function main() {
+  const client = new DeapiClient(); // reads DEAPI_API_KEY
+  const job = await client.images.generate({ prompt: 'a cat in space', model: 'Flux1schnell' });
+  const result = await job.wait();
+  console.log(result.result_url);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+```
+
+## Configuration
+
+```ts
+const client = new DeapiClient({
+  apiKey: 'sk-dp-<id>-<secret>',      // or DEAPI_API_KEY
+  baseUrl: 'https://api.deapi.ai',     // or DEAPI_BASE_URL
+  timeout: 60_000,                     // per-request timeout in ms (default 30 000)
+  maxRetries: 5,                       // retry attempts (default 3)
+  apiVersion: 'v2',                    // only "v2" is accepted (default)
+  fillModelDefaults: true,             // default; see "Model-card defaults"
+  maxRetryAfter: 60_000,               // cap on a 429 Retry-After sleep, in ms
+  fetch: globalThis.fetch,             // custom fetch (proxy, keep-alive agent, logging, tests)
+  defaultHeaders: { 'X-App': 'my-app' },
+  logger: console,                     // { warn, debug? }
+});
+```
+
+| Option | Environment variable | Default |
+|--------|----------------------|---------|
+| `apiKey` | `DEAPI_API_KEY` | required |
+| `baseUrl` | `DEAPI_BASE_URL` | `https://api.deapi.ai` |
+| `apiVersion` | `DEAPI_API_VERSION` | `v2` (the only accepted value) |
+| `fillModelDefaults` | `DEAPI_FILL_MODEL_DEFAULTS` (`0` disables) | on |
+| `timeout` | | `30000` ms (`0` disables) |
+| `maxRetries` | | `3` |
+| `maxRetryAfter` | | `60000` ms (cap on a 429 `Retry-After` sleep) |
+| `fetch` | | `globalThis.fetch` |
+| `defaultHeaders` | | none |
+| `logger` | | `console` |
+| `clientId` (`client.realtime()`) | `DEAPI_CLIENT_ID` | none |
+| `wsUrl` (`client.realtime()`) | `DEAPI_WS_URL` | `wss://soketi.deapi.ai` |
+| `appKey` (`client.realtime()`) | `DEAPI_WS_APP_KEY` | public app key |
+
+**All durations in the TypeScript SDK are milliseconds** (the Python SDK uses seconds).
+`RateLimitError.retryAfter` is the one exception: it carries the server's `Retry-After` value in
+seconds, as sent.
+
+```ts
+const client = new DeapiClient(); // reads the environment
+
+// Explicit resource management (TypeScript 5.2+): closes realtime sessions on scope exit.
+await using scoped = new DeapiClient();
+```
+
+Options that are invalid (missing key, negative timeout, an `apiVersion` other than `v2`) throw
+when the client is constructed.
+
+### Model-card defaults
+
+Parameters that depend on the model (`width`, `height`, `steps`, `frames`, `fps`, `seed`, `lang`,
+`speed`, `format`, `sample_rate`, `inference_steps`, `guidance_scale`, ...) are optional. When you
+leave one unset, the SDK fills it from the model's `info.defaults` in `GET /models` (one catalogue
+request per client, then cached), and `seed` defaults to `-1` (random). Explicit values always win.
+Disable with `new DeapiClient({ fillModelDefaults: false })` or `DEAPI_FILL_MODEL_DEFAULTS=0`; the
+API then applies its own defaults.
+
+## Usage
+
+Every method takes **one object** whose keys are the API's wire names (`negative_prompt`,
+`webhook_url`, `return_result_in_response`), exactly as in the [API docs](https://docs.deapi.ai).
+Method names, client options and helper options are camelCase. Job methods resolve to a
+[`Job`](#jobs-and-polling); prompt, price, model and account methods resolve to plain objects.
+
+### Image generation
+
+```ts
+import { DeapiClient, fileFromPath } from 'deapi-sdk';
+
+const client = new DeapiClient();
+
+// Text-to-image
+const job = await client.images.generate({
+  prompt: 'mountain landscape at sunset',
+  negative_prompt: 'blurry, low quality',
+  model: 'Flux1schnell',
+  width: 1024,
+  height: 1024,
+  seed: 42,
+  loras: [{ name: 'detail-enhancer', weight: 0.8 }],
+  quality: 'high',        // model tier, where the model supports it
+  enhance_prompt: true,   // boost the prompt inside the job (fee billed on the job, not in the price quote)
+});
+const result = await job.wait();
+console.log(result.result_url);
+console.log(result.results_alt_formats); // { jpg: '...', webp: '...' }
+
+// Image edits: `image` for one source, `images: [...]` for several (not both)
+await client.images.transform({
+  prompt: 'make it look like a watercolor painting',
+  image: await fileFromPath('photo.jpg'),  // never a bare string path
+  model: 'QwenImageEdit_Plus_NF4',
+});
+
+await client.images.upscale({ image: await fileFromPath('low_res.png'), model: 'RealESRGAN_x4' });
+await client.images.removeBackground({ image: await fileFromPath('photo.png'), model: 'Ben2' });
+```
+
+### Video generation
+
+```ts
+// Text-to-video
+const job = await client.video.generate({
+  prompt: 'a rocket launching into space',
+  model: 'Ltx2_5_22B_Dist_INT8',
+  width: 768,
+  height: 512,
+  frames: 120,
+  fps: 24,
+});
+
+// Image-to-video with keyframes
+await client.video.animate({
+  prompt: 'gentle camera pan across the scene',
+  first_frame_image: await fileFromPath('landscape.jpg'),
+  model: 'Ltx2_5_22B_Dist_INT8',
+});
+
+// Reference mode: list order binds files to <Picture N> / <Video N> / <Audio N> in the prompt.
+// Mutually exclusive with first/last frame images.
+await client.video.animate({
+  prompt: '<Picture 1> walks through the scene from <Video 1>, speaking <Audio 1>',
+  model: 'MiniMaxH3_33B_Turbo_INT8', // a model whose card has supports_*_refs
+  ref_images: [await fileFromPath('character.png')],
+  ref_videos: [await fileFromPath('scene.mp4')],
+  ref_audios: [await fileFromPath('voice.mp3')],
+});
+
+// Audio-to-video
+await client.video.generateFromAudio({
+  prompt: 'visualize the music with abstract shapes',
+  audio: await fileFromPath('track.mp3'),
+  model: 'Ltx2_5_22B_Dist_INT8',
+});
+
+// Upscale (`scale` on models whose card has a scale range)
+await client.video.upscale({ video: await fileFromPath('low_res.mp4'), model: 'FlashVSR_Tiny', scale: 2 });
+
+// Describe a video: events, scenes and metadata
+const describeJob = await client.video.describe({
+  model: 'Marlin_2B',
+  video_url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+  preset: 'balanced', // fast | balanced | detail (models with presets)
+});
+const description = await client.video.getDescription(await describeJob.wait()); // events, scenes, meta
+```
+
+Reference limits (`max_ref_images`, `max_ref_videos`, `max_ref_audios`) come from the model card;
+the API never accepts more than 9 images, 1 video or 3 audios.
+
+### Audio
+
+```ts
+// Text-to-speech
+await client.audio.synthesize({
+  text: 'Hello, welcome to DeAPI!',
+  model: 'Kokoro',
+  voice: 'af_sky',
+  lang: 'en-us',
+  format: 'mp3',
+});
+
+// Voice cloning (a model whose card has supports_voice_clone)
+await client.audio.synthesize({
+  text: 'This is generated using a cloned voice.',
+  model: 'Qwen3_TTS_12Hz_1_7B_Base',
+  mode: 'voice_clone',
+  ref_audio: await fileFromPath('voice_sample.wav'), // 5-15 s reference clip
+  ref_text: 'The original text spoken in the reference.',
+});
+
+// Text-to-music, optionally with a style reference clip
+await client.audio.compose({
+  caption: 'upbeat electronic track with synth leads',
+  model: 'AceStep_1_5_XL_Turbo_INT8',
+  duration: 30, // seconds of music (an API parameter, not an SDK duration)
+  reference_audio: await fileFromPath('style.mp3'),
+});
+```
+
+### Transcription
+
+```ts
+const job = await client.transcription.create({
+  source_url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', // or source_file: await fileFromPath('interview.mp3')
+  model: 'WhisperLargeV3Ct2',
+  ts_level: 'segment',   // segment | word | char (implies include_ts)
+  diarize: true,         // label speakers (implies timestamps)
+  lang: 'en',            // unset or "auto" = detect
+  include_metadata: true,
+});
+const transcript = await client.transcription.getTranscript(await job.wait());
+console.log(transcript.format, transcript.text);
+for (const seg of transcript.segments) {
+  console.log(seg.start, seg.end, seg.speaker, seg.text);
+}
+```
+
+**Two transcript formats.** Models whose card has `info.limits.output_format: "json"` (for example
+`WhisperLargeV3Ct2`) always return a JSON document (`text`, `language`, `segments` with
+`start`/`end`/`speaker`/`words`). Models with `output_format: null` (for example `WhisperLargeV3`)
+return plain text with timestamps inline. `client.transcription.getTranscript(result)` (or
+`parseTranscript(raw)`) handles both and returns a `Transcript` whose `format` is `"json"` or
+`"text"` (`segments` is empty for text). Result URLs are downloaded without your API key.
+
+### Embeddings and OCR
+
+```ts
+await client.embeddings.create({
+  input: ['first sentence', 'second sentence'], // or a single string
+  model: 'Bge_M3_FP16',
+  return_result_in_response: true,
+});
+
+await client.ocr.extract({
+  image: await fileFromPath('scan.png'),
+  model: 'Nanonets_Ocr_S_F16',
+  return_result_in_response: true,
+});
+```
+
+With `return_result_in_response: true` the finished job carries the output inline in
+`result.result` instead of only a `result_url`.
+
+### Prompt enhancement
+
+Prompt methods resolve immediately (no job polling):
+
+```ts
+const enhanced = await client.prompts.enhance({
+  prompt: 'cat in space',
+  type: 'images.generations', // images.edits, videos.generations, videos.animations, audio.speech, audio.music
+  model_slug: 'Flux1schnell',
+  negative_prompt: 'blurry',
+});
+console.log(enhanced.prompt);
+```
+
+`images.edits` and `videos.animations` also need `image`.
+
+### Price calculation
+
+Every job method has a `...Price` counterpart (`generatePrice`, `transformPrice`, `animatePrice`,
+`synthesizePrice`, `createPrice`, `extractPrice`, ...) that takes the same model parameters (not
+`webhook_*`) and resolves to a `PriceResult`. The `enhance_prompt` fee is billed on the job and is
+not part of the quote.
+
+```ts
+const price = await client.images.generatePrice({ prompt: 'a cat in space', model: 'Flux1schnell', width: 1024, height: 1024 });
+console.log(`Cost: $${price.price}`);
+```
+
+`price` can be absent on an estimated quote whose `estimate_basis` is `"unavailable"`.
+
+### Account, keys and balance
+
+```ts
+(await client.balance()).balance;                   // ADMIN key only
+
+await client.account.get();                         // balance, currency, auto top-up (ADMIN)
+await client.account.usage({ group_by: 'day' });    // from, to; group_by day|hour|key|type|model
+await client.account.payments({ limit: 20 });
+
+await client.keys.current();                        // the calling key (any role)
+await client.keys.currentUsage({ group_by: 'model' }); // usage of the calling key (any role)
+
+// ADMIN only
+await client.keys.list({ limit: 50 });
+const created = await client.keys.create({ name: 'ci', limit: 25, reset_interval: 'monthly' });
+console.log(created.secret);                        // shown ONCE, store it now
+await client.keys.update(created.id, { active: false }); // disable; active: true re-enables
+await client.keys.delete(created.id);
+```
+
+### Models
+
+```ts
+const page = await client.models.list({ limit: 50, page: 1, inference_types: ['txt2img'], tags: ['new'], sort: '-created_at' });
+const everything = await client.models.listAll();
+const model = await client.models.get('Flux1schnell'); // ModelInfo | undefined
+console.log(model?.limits, model?.features, model?.defaults);
+```
+
+### Concurrency
+
+Every method returns a promise, so concurrent work is plain `Promise.all`:
+
+```ts
+const prompts = ['mountain landscape', 'ocean sunset', 'forest path'];
+const jobs = await Promise.all(prompts.map((prompt) => client.images.generate({ prompt, model: 'Flux1schnell' })));
+const results = await Promise.all(jobs.map((job) => job.wait()));
+for (const r of results) console.log(r.result_url);
+```
+
+Use `Promise.allSettled` when one failure must not reject the whole batch.
+
+## Jobs and polling
+
+Every job method resolves to a `Job`:
+
+```ts
+const job = await client.images.generate({ prompt: 'a cat', model: 'Flux1schnell' });
+console.log(job.requestId);
+
+const result = await job.wait({
+  pollInterval: 1_000,  // first interval between polls (default 1 s)
+  maxWait: 300_000,     // give up after 5 min (default)
+  backoffFactor: 1.5,   // default
+  maxInterval: 10_000,  // default
+  onStatus: (r) => console.log(r.status, r.progress),
+  signal: AbortSignal.timeout(600_000), // stop waiting (the job keeps running)
+});
+
+const once = await job.status(); // poll once yourself: once.status, once.progress
+```
+
+A failed job **resolves** with `result.status === 'error'` (and `error_code`, `error_reason`,
+`retryable`, `refunded`); it is not thrown. Check the status before using `result_url`.
+
+If `wait()` runs past `maxWait` it throws `JobTimeoutError`, but **the job keeps running**. Resume
+it any time, also from another process, with just the request id:
+
+```ts
+import { JobTimeoutError } from 'deapi-sdk';
+
+try {
+  result = await job.wait({ maxWait: 60_000 });
+} catch (err) {
+  if (!(err instanceof JobTimeoutError)) throw err;
+  result = await client.jobs.get(err.requestId!).wait(); // or client.jobs.status(err.requestId!)
+}
+```
+
+## Real-time updates (WebSocket)
+
+Instead of polling, follow your jobs live over one WebSocket connection. Open it **before**
+submitting jobs so no event is missed:
+
+```ts
+import { DeapiClient } from 'deapi-sdk';
+
+const client = new DeapiClient();
+const rt = client.realtime('your-client-id');
+await rt.connect();
+try {
+  const job = await client.images.generate({ prompt: 'a cat in space', model: 'Flux1schnell' });
+
+  // Same JobResult as job.wait()
+  const result = await rt.wait(job, { onProgress: (e) => console.log(e.status, e.progress) });
+  console.log(result.status, result.result_url);
+
+  // Every status event on your channel (all your jobs); ends when the session closes
+  for await (const event of rt.events()) {
+    console.log(event.request_id, event.status, event.progress);
+  }
+} finally {
+  await rt.close(); // client.close() also closes every realtime session it opened
+}
+```
+
+- **`clientId`** is the "Client ID" shown in your deAPI dashboard. It falls back to `DEAPI_CLIENT_ID`
+  only when you do not pass it; an explicit argument always wins. Servers handling many users should
+  pass it explicitly per user. A `clientId` that does not belong to the API key throws `RealtimeError`.
+- **`rt.wait(jobOrRequestId, { onProgress, maxWait, pollInterval })`** accepts a `Job` or a request id.
+  WebSocket events drive progress and completion; on `done` the SDK fetches the final `JobResult`
+  over HTTP (fresh signed `result_url`, all fields).
+- **Failed jobs are usually not announced over WebSocket.** `wait()` therefore also checks the job
+  over HTTP every `pollInterval` (default 10 000 ms), right after every reconnect and as soon as the
+  socket reports `done` or `error`. A failed job resolves with `status === 'error'`, exactly like
+  `job.wait()`. After `maxWait` (default 300 000 ms) it throws `JobTimeoutError`.
+- **Reconnects** happen automatically with exponential backoff and the channel is re-subscribed.
+  Events sent while disconnected are lost; `wait()` compensates by checking the job over HTTP after
+  reconnecting. `rt.connected` tells you whether the socket is up.
+- `JobStatusEvent` has `request_id`, `status` (`processing`, repeated while `progress` grows, then
+  `done`), `progress` (0-100), `preview` (base64 data URI, image jobs) and `result_url` (only on `done`).
+- `wsUrl` / `appKey` (env `DEAPI_WS_URL` / `DEAPI_WS_APP_KEY`) are only needed for non-production
+  environments.
+- `rt.wait()` and `rt.events()` accept a `signal` to stop early. With TypeScript 5.2+ a session can
+  be scoped: `await using rt = await client.realtime(clientId).connect();`.
+
+**WebSocket implementation.** The SDK uses the global `WebSocket` (Node.js 22+, Deno, Bun). On
+Node.js 18 / 20 install `ws` and pass its constructor:
+
+```ts
+import WebSocket from 'ws';
+
+const rt = client.realtime('your-client-id', { WebSocket });
+```
+
+See [`examples/realtime_status.ts`](examples/realtime_status.ts).
+
+## Webhooks
+
+Every job method accepts `webhook_url` (must be `https`) and `webhook_secret` (32-255 characters,
+requires `webhook_url`), a per-job HMAC secret used to sign that job's deliveries. Invalid
+combinations throw before any request is sent.
+
+```ts
+import { randomBytes } from 'node:crypto';
+
+const WEBHOOK_SECRET = randomBytes(36).toString('base64url'); // store it; you need it to verify
+
+await client.images.generate({
+  prompt: 'a cat',
+  model: 'Flux1schnell',
+  webhook_url: 'https://example.com/webhooks/deapi',
+  webhook_secret: WEBHOOK_SECRET,
+});
+```
+
+Verify incoming requests with the same secret. `constructEvent()` checks the `X-DeAPI-Signature`
+HMAC and the `X-DeAPI-Timestamp` age, then parses the body into a `WebhookEvent`. It throws
+`InvalidSignatureError` when either check fails. It uses `node:crypto`, so it runs on Node.js (and
+runtimes that provide `node:crypto`).
+
+**Express** (the body must stay raw):
+
+```ts
+import express from 'express';
+import { constructEvent, InvalidSignatureError } from 'deapi-sdk';
+
+const app = express();
+
+app.post('/webhooks/deapi', express.raw({ type: 'application/json' }), (req, res) => {
+  let event;
+  try {
+    event = constructEvent({
+      payload: req.body, // Buffer: the raw body
+      signature: req.get('X-DeAPI-Signature') ?? '',
+      timestamp: req.get('X-DeAPI-Timestamp') ?? '',
+      secret: process.env.DEAPI_WEBHOOK_SECRET!,
+    });
+  } catch (err) {
+    if (err instanceof InvalidSignatureError) return res.status(403).json({ error: 'Invalid signature' });
+    throw err;
+  }
+
+  if (alreadyProcessed(event.delivery_id)) return res.json({ ok: true }); // your own store, with a TTL
+
+  if (event.event === 'job.completed') {
+    console.log(`Job ${event.data.job_request_id} completed: ${event.data.result_url}`);
+  } else if (event.event === 'job.failed') {
+    const d = event.data;
+    console.log(`Job ${d.job_request_id} failed: ${d.error_code} / ${d.error_reason}, retryable=${d.retryable}`);
+  }
+  res.json({ ok: true });
+});
+```
+
+**Next.js route handler** (`app/webhooks/deapi/route.ts`):
+
+```ts
+import { constructEvent, InvalidSignatureError } from 'deapi-sdk';
+
+export const runtime = 'nodejs';
+
+export async function POST(request: Request) {
+  const payload = await request.text(); // raw body, before any JSON parsing
+  try {
+    const event = constructEvent({
+      payload,
+      signature: request.headers.get('x-deapi-signature') ?? '',
+      timestamp: request.headers.get('x-deapi-timestamp') ?? '',
+      secret: process.env.DEAPI_WEBHOOK_SECRET!,
+    });
+    // ... handle event.event / event.data, deduplicate on event.delivery_id
+    return Response.json({ ok: true });
+  } catch (err) {
+    if (err instanceof InvalidSignatureError) return Response.json({ error: 'Invalid signature' }, { status: 403 });
+    throw err;
+  }
+}
+```
+
+- Pass the **raw** request body (string, `Buffer` or `Uint8Array`); re-serialised JSON will not match
+  the signature.
+- `tolerance` (default 300 000 ms, 5 minutes; `0` disables the age check) bounds the accepted
+  timestamp age. A delivery replayed within that window still verifies, so deduplicate on
+  `event.delivery_id`.
+- `verifySignature()` takes the same arguments and only verifies (no parsing).
+- `job.failed` carries `error_code`, `error_reason` (an open list: treat unknown values as
+  `PROCESSING_FAILED`), `retryable` and `refunded`. Failed jobs are reliably announced only by
+  webhook (and the job status endpoint), not over the real-time WebSocket.
+- `job.completed` and `job.failed` carry `price` (`amount`, `is_estimated`). On completion it may
+  still be an estimate; for a failed job's final amount and refund state read
+  `client.jobs.status(requestId)`.
+
+See [`examples/webhook_server.ts`](examples/webhook_server.ts) for a dependency-free `node:http` server.
+
+## Error handling
+
+Every error thrown by the SDK extends `DeapiError` and carries `code` (the API's machine-readable
+code, or `undefined`), `statusCode`, `message` and `body` (the parsed response body).
+
+```
+DeapiError
+├── AuthenticationError              401  missing_key | invalid_key | key_expired | key_revoked
+├── PaymentRequiredError             402
+│   └── KeyLimitExceededError        402  key_limit_exceeded: this KEY's spend limit
+│                                         (limit, used, remaining, resetsAt)
+├── PermissionDeniedError            403  any other code
+│   ├── IpNotAllowedError            403  ip_not_allowed
+│   ├── InsufficientPermissionsError 403  insufficient_permissions (API key on an ADMIN endpoint)
+│   └── AccountSuspendedError        403  no code
+├── NotFoundError                    404
+├── PayloadTooLargeError             413
+├── ValidationError                  422  .errors = { field: ['message', ...] }
+│   ├── InsufficientBalanceError     422  insufficient_balance: the ACCOUNT is out of credit
+│   └── ActiveKeyLimitReachedError   422  active_key_limit_reached
+├── RateLimitError                   429  retryAfter (seconds), limitType
+├── ServerError                      5xx
+├── NetworkError                     connection failure / timeout (neverSent)
+├── RealtimeError                    fatal WebSocket failure (closeCode)
+├── InvalidSignatureError            webhook signature or timestamp check failed
+└── JobTimeoutError                  polling exceeded maxWait (requestId; the job keeps running)
+```
+
+```ts
+import {
+  DeapiError,
+  InsufficientBalanceError,
+  InsufficientPermissionsError,
+  IpNotAllowedError,
+  JobTimeoutError,
+  KeyLimitExceededError,
+  RateLimitError,
+  ValidationError,
+} from 'deapi-sdk';
+
+try {
+  const job = await client.images.generate({ prompt: 'a cat', model: 'Flux1schnell' });
+  const result = await job.wait();
+} catch (err) {
+  if (err instanceof InsufficientBalanceError) {
+    console.log('Account out of credit, top up at https://deapi.ai');
+  } else if (err instanceof KeyLimitExceededError) {
+    console.log(`This key's limit is used up: ${err.used}/${err.limit}, resets ${err.resetsAt}`);
+  } else if (err instanceof IpNotAllowedError) {
+    console.log("Your IP is not on the key's allowlist");
+  } else if (err instanceof InsufficientPermissionsError) {
+    console.log('Use an ADMIN key for this endpoint');
+  } else if (err instanceof ValidationError) {
+    console.log(err.message, err.errors);
+  } else if (err instanceof RateLimitError) {
+    console.log(`Rate limited, retry in ${err.retryAfter}s (${err.limitType})`);
+  } else if (err instanceof JobTimeoutError) {
+    await client.jobs.get(err.requestId!).wait();
+  } else if (err instanceof DeapiError) {
+    console.log(`${err.statusCode} ${err.code}: ${err.message}`);
+  } else {
+    throw err;
+  }
+}
+```
+
+Order matters: test subclasses before their parents (`InsufficientBalanceError` before
+`ValidationError`, `KeyLimitExceededError` before `PaymentRequiredError`). Catch
+`PermissionDeniedError` to handle every 403. `KeyLimitExceededError` (402) is the **key's** spend
+limit; `InsufficientBalanceError` (422) means the **account** has no credit. They need different
+fixes (raise the key's limit vs. top up).
+
+Invalid arguments caught locally (a bare string passed as a file, `image` together with `images`,
+a `webhook_secret` without `webhook_url`, ...) throw a plain `Error` / `TypeError` before any
+request is sent. An aborted `signal` rejects with the abort reason, not a `DeapiError`.
+
+## Retries
+
+Up to `maxRetries` attempts with exponential backoff (1 s, 2 s, 4 s, ... capped at 8 s). A 429
+waits for `Retry-After` (at least 1 s, at most `maxRetryAfter`).
+
+| Request | Retried on |
+|---------|-----------|
+| `GET` (job status, models, account, keys) | 429, 5xx, network errors |
+| Every other method: job-creating `POST` (price quotes are POSTs too), `PATCH`, `DELETE` | 429, or when the connection was never established |
+
+Job-creating requests are **never** retried after a timeout or a 5xx, because the server may already
+have accepted (and billed) the job: one job is never paid for twice. After a `NetworkError` /
+`ServerError` on submission, check your jobs before resubmitting. `NetworkError.neverSent` is `true`
+when the connection was never established (the request provably did not reach the server).
+
+## Files
+
+A file parameter accepts:
+
+| Input | Example |
+|-------|---------|
+| `fileFromPath()` (Node.js) | `await fileFromPath('photo.jpg')` |
+| `Blob` / `File` | a `File` from a form upload, `await (await fetch(url)).blob()` |
+| `Uint8Array` / `Buffer` | `await fs.promises.readFile('photo.jpg')` |
+| `ArrayBuffer` | `await response.arrayBuffer()` |
+| `{ data, filename?, contentType? }` | `{ data: buffer, filename: 'photo.jpg' }` |
+
+A **bare string is never accepted** as a file, not even a path: untrusted input handed to your
+server can then never make the SDK read a local file. Read files explicitly with `fileFromPath()`.
+
+`fileFromPath(path, { filename, contentType })` reads the file and guesses the content type from
+the extension. Raw bytes without a name are sent as `<param>.bin` with
+`application/octet-stream`; pass `{ data, filename }` so the API sees the real file type.
+
+```ts
+import { readFile } from 'node:fs/promises';
+
+await client.images.upscale({ image: { data: await readFile('in.png'), filename: 'in.png' }, model: 'RealESRGAN_x4' });
+
+// Re-upload a remote file
+const res = await fetch('https://example.com/photo.jpg');
+await client.images.upscale({ image: await res.blob(), model: 'RealESRGAN_x4' });
+```
+
+Result URLs are signed storage links. Download them with a plain `fetch(result.result_url)`; never
+send your API key to the storage host.
+
+## Extension points
+
+### Custom `fetch`
+
+Pass any `fetch`-compatible function. It is used for every API request and for result downloads
+(`getTranscript`, `getDescription`). Auth is set per request, so one `fetch` (and its connection
+pool) can be shared by many clients with different API keys, e.g. one client per end user.
+
+```ts
+import { Agent, ProxyAgent } from 'undici';
+import { DeapiClient, type FetchLike } from 'deapi-sdk';
+
+// Keep-alive pool shared by every per-user client
+const agent = new Agent({ keepAliveTimeout: 30_000, connections: 50 });
+const pooledFetch: FetchLike = (input, init) => fetch(input, { ...init, dispatcher: agent } as RequestInit);
+
+const clientFor = (apiKey: string) => new DeapiClient({ apiKey, fetch: pooledFetch });
+
+// Outbound proxy
+const proxy = new ProxyAgent('http://proxy.example.com:8080');
+const proxied = new DeapiClient({ fetch: (input, init) => fetch(input, { ...init, dispatcher: proxy } as RequestInit) });
+
+// Logging (never log request headers: they carry the API key)
+const loggingFetch: FetchLike = async (input, init) => {
+  const started = Date.now();
+  const res = await fetch(input, init);
+  console.log(init?.method ?? 'GET', String(input), res.status, `${Date.now() - started} ms`);
+  return res;
+};
+```
+
+### Endpoints the SDK does not wrap yet
+
+`client.http` is the client's HTTP layer: same auth, error mapping and retry policy as every
+resource method.
+
+```ts
+const usage = await client.http.get(client.http.url('account/usage'), { params: { group_by: 'day' } });
+const created = await client.http.post(client.http.url('some/new-endpoint'), { json: { foo: 'bar' } });
+const upload = await client.http.post(client.http.url('some/upload'), {
+  data: { model: 'X' },
+  files: { image: await fileFromPath('a.png') },
+});
+await client.http.request('PATCH', client.http.url('keys/123'), { json: { active: false } });
+```
+
+`client.http.url(path)` builds `https://api.deapi.ai/api/v2/<path>` from your `baseUrl`. Requests
+accept `json`, `data` + `files` (multipart), `params`, `headers` and `signal`.
+
+### Logger and headers
+
+```ts
+new DeapiClient({ logger: { warn() {}, debug() {} } });          // silence the SDK
+new DeapiClient({ defaultHeaders: { 'X-Request-Source': 'my-app' } }); // sent with every API request
+```
+
+`defaultHeaders` are never sent with result downloads, and cannot override `Authorization`.
+
+## TypeScript
+
+The package ships its own declarations for ESM and CommonJS. Request parameter types, results
+(`JobResult`, `PriceResult`, `ModelInfo`, `ModelsResponse`, `Balance`, `JobStatusEvent`,
+`Transcript`, `WebhookEvent`, ...), errors and helpers are exported from the package root:
+
+```ts
+import type { ClientOptions, FetchLike, FileInput, JobResult, PriceResult, WaitOptions } from 'deapi-sdk';
+import { JobStatus, InferenceType } from 'deapi-sdk';
+
+if (result.status === JobStatus.DONE) {
+  /* ... */
+}
+```
+
+Responses are plain objects with the API's snake_case field names. Fields the SDK does not know yet
+are kept (types include an index signature), so a new API field is usable before the SDK is updated.
+
+## Runtime support
+
+| Runtime | Support |
+|---------|---------|
+| Node.js 18.17+, 20, 22, 24 | Supported, tested in CI |
+| Node.js 18 / 20 realtime | Pass `ws` as `WebSocket` (see above) |
+| Bun, Deno | Expected to work (standard `fetch`, `FormData`, `Blob`, `WebSocket`); not tested in CI |
+| Browsers | Not supported: an API key must never reach a browser |
+
+`fileFromPath()` and the webhook helpers need Node.js built-ins (`node:fs`, `node:crypto`).
+
+## Differences from the Python SDK
+
+| Python | TypeScript |
+|--------|------------|
+| `client.images.generate(prompt=..., model=...)` | `await client.images.generate({ prompt, model })` |
+| `generate_price`, `remove_background`, `list_all`, `current_usage` | `generatePrice`, `removeBackground`, `listAll`, `currentUsage` |
+| `DeapiClient` + `AsyncDeapiClient` | one promise-based `DeapiClient` |
+| Durations in seconds (`timeout=30.0`, `max_wait=300`) | Milliseconds (`timeout: 30_000`, `maxWait: 300_000`) |
+| `Path("photo.jpg")` | `await fileFromPath('photo.jpg')` |
+| `from_=` (usage reports) | `from` |
+| `e.status_code`, `e.retry_after`, `e.resets_at` | `err.statusCode`, `err.retryAfter`, `err.resetsAt` |
+| `http_client=httpx.Client(...)` | `fetch: myFetch` |
+| `with client.realtime(...) as rt` | `await rt.connect()` ... `await rt.close()` |
+| `pip install "deapi-sdk[ws]"` | global `WebSocket` (Node.js 22+) or `ws` |
+
+## Examples
+
+The [`examples/`](examples/) directory contains runnable scripts (see
+[`examples/README.md`](examples/README.md)):
+
+| File | Description |
+|------|-------------|
+| [`basic_image.ts`](examples/basic_image.ts) | Image generation, transformation, upscale, background removal |
+| [`async_batch.ts`](examples/async_batch.ts) | Concurrent job submission with `Promise.all` |
+| [`transcription.ts`](examples/transcription.ts) | Transcription with JSON and plain-text transcripts |
+| [`tts_and_audio.ts`](examples/tts_and_audio.ts) | Text-to-speech and music generation |
+| [`video_generation.ts`](examples/video_generation.ts) | Text-to-video, image-to-video, audio-to-video, upscale |
+| [`realtime_status.ts`](examples/realtime_status.ts) | Live job progress over WebSocket |
+| [`webhook_server.ts`](examples/webhook_server.ts) | `node:http` webhook receiver with signature verification |
+| [`error_handling.ts`](examples/error_handling.ts) | Error handling patterns and best practices |
+
+```bash
+export DEAPI_API_KEY="sk-dp-<id>-<secret>"
+npx tsx examples/basic_image.ts
+```
+
+## API reference
+
+See [docs/api-reference.md](docs/api-reference.md) for method signatures, parameters and return
+types, and [docs.deapi.ai](https://docs.deapi.ai) for the HTTP API.
+
+## Development
+
+```bash
+git clone https://github.com/deapi-ai/deapi-typescript-sdk.git
+cd deapi-typescript-sdk
+npm ci
+npm run typecheck
+npm test                    # unit tests, never touch the network
+npm run build               # dist/ (ESM + CJS + .d.ts)
+npm run check:package       # publint + are-the-types-wrong
+npm run leak-check:all      # scan for keys, local paths and other things that must not ship
+```
+
+`npm run test:integration` runs paid tests against the production API and needs `DEAPI_API_KEY`
+(see [`.env.example`](.env.example)). See [CONTRIBUTING.md](CONTRIBUTING.md) and
+[SECURITY.md](SECURITY.md).
+
+## License
+
+MIT, see [LICENSE](LICENSE).

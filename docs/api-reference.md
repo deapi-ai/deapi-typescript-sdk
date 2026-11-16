@@ -1,0 +1,900 @@
+# DeAPI TypeScript SDK: API Reference
+
+Reference for the classes, methods and types exported by the `deapi-sdk` package. The SDK targets
+deAPI API **v2**. The HTTP API itself is documented at <https://docs.deapi.ai>.
+
+Install: `npm install deapi-sdk`.
+
+## Table of Contents
+
+- [Client](#client)
+- [Conventions](#conventions)
+- [Resource: images](#resource-images)
+- [Resource: audio](#resource-audio)
+- [Resource: video](#resource-video)
+- [Resource: transcription](#resource-transcription)
+- [Resource: embeddings](#resource-embeddings)
+- [Resource: ocr](#resource-ocr)
+- [Resource: prompts](#resource-prompts)
+- [Resource: models](#resource-models)
+- [Resource: jobs](#resource-jobs)
+- [Resource: account](#resource-account)
+- [Resource: keys](#resource-keys)
+- [Job polling](#job-polling)
+- [Realtime (WebSocket)](#realtime-websocket)
+- [Types](#types)
+- [Errors](#errors)
+- [Webhook utilities](#webhook-utilities)
+- [Files](#files)
+- [Low-level HTTP](#low-level-http)
+- [Environment variables](#environment-variables)
+
+---
+
+## Client
+
+### `DeapiClient`
+
+```ts
+import { DeapiClient } from 'deapi-sdk';
+
+const client = new DeapiClient({
+  apiKey?: string,                 // falls back to DEAPI_API_KEY. Format: sk-dp-<id>-<secret>
+  baseUrl?: string,                // falls back to DEAPI_BASE_URL (default "https://api.deapi.ai")
+  timeout?: number,                // per-request timeout in ms (default 30 000; 0 disables)
+  maxRetries?: number,             // retry attempts (default 3), see "Retry policy"
+  apiVersion?: string,             // falls back to DEAPI_API_VERSION (only "v2" is accepted, default)
+  fillModelDefaults?: boolean,     // falls back to DEAPI_FILL_MODEL_DEFAULTS (default on)
+  maxRetryAfter?: number,          // cap on a 429 Retry-After sleep in ms (default 60 000)
+  fetch?: FetchLike,               // custom fetch (default globalThis.fetch)
+  defaultHeaders?: Record<string, string>, // extra headers on every API request
+  logger?: Logger,                 // { warn(msg, ...args), debug?(msg, ...args) }, default console
+});
+```
+
+The constructor throws `Error` for a missing API key, a negative `timeout` / `maxRetries` /
+`maxRetryAfter`, or an `apiVersion` other than `v2`.
+
+API keys look like `sk-dp-<id>-<secret>`; older `<id>|<secret>` keys keep working. Keys have a
+role: ADMIN keys can use every endpoint, API keys get 403 `insufficient_permissions` on balance,
+account and key-management endpoints.
+
+| Member | Returns | Description |
+|--------|---------|-------------|
+| `client.balance()` | `Promise<Balance>` | Account balance (ADMIN key) |
+| `client.realtime(clientId?, options?)` | `Realtime` | Real-time job status session, see [Realtime](#realtime-websocket) |
+| `client.close()` | `Promise<void>` | Close the realtime sessions this client opened. Safe to call twice |
+| `client[Symbol.asyncDispose]()` | `Promise<void>` | `await using client = new DeapiClient()` support |
+| `client.config` | `ClientConfig` | Resolved, frozen configuration (contains the API key: never log it) |
+| `client.http` | `HttpClient` | Low-level HTTP layer, see [Low-level HTTP](#low-level-http) |
+
+**Resources:** `images`, `audio`, `video`, `transcription`, `embeddings`, `ocr`, `prompts`,
+`models`, `jobs`, `account` and `keys`.
+
+### Model-card defaults
+
+Parameters that depend on the model (`width`, `height`, `steps`, `frames`, `fps`, `seed`, `lang`,
+`speed`, `format`, `sample_rate`, `inference_steps`, `guidance_scale`, ...) are optional. When one
+is unset, the SDK fills it from the model's `info.defaults` in `GET /models` (one catalogue request
+per client, cached) and `seed` defaults to `-1` (random). Explicit values always win. Disable with
+`new DeapiClient({ fillModelDefaults: false })` or `DEAPI_FILL_MODEL_DEFAULTS=0`; the API then
+applies its own defaults. If the catalogue cannot be fetched, the SDK logs a warning through
+`logger` and sends what you set.
+
+---
+
+## Conventions
+
+- Every method is `async` and takes **one parameters object**. Parameter keys are the API's wire
+  names (snake_case: `negative_prompt`, `webhook_url`); method names and SDK-only options are
+  camelCase (`generatePrice`, `job.wait({ pollInterval })`).
+- **All SDK durations are milliseconds** (`timeout`, `maxWait`, `pollInterval`, `tolerance`, ...).
+  API parameters keep the API's units (`duration` of a music track, `duration_seconds` of a price
+  quote are seconds). `RateLimitError.retryAfter` is in seconds, as sent by the server.
+- `FileInput` is a `Blob` / `File`, `Uint8Array` / `Buffer`, `ArrayBuffer`, or
+  `{ data, filename?, contentType? }`. A bare `string` is rejected with `TypeError`; read local
+  files explicitly with [`fileFromPath()`](#files).
+- Every job method resolves to a [`Job`](#job-polling) and has a `...Price` counterpart resolving to
+  `PriceResult`. Price methods take the same model parameters (not `webhook_*`). The
+  `enhance_prompt` fee is billed on the job and is **not** included in a price quote.
+- **Webhook parameters** on every job method: `webhook_url?: string` (must be `https`, at most 2048
+  characters) and `webhook_secret?: string` (32-255 characters, requires `webhook_url`). The secret
+  is a per-job HMAC key used to sign that job's deliveries; verify with
+  [`constructEvent`](#webhook-utilities). Invalid combinations throw `Error` before any request is
+  sent.
+- `undefined` and `null` parameters are not sent.
+- Responses are plain objects with the API's snake_case field names. Unknown fields are kept.
+
+---
+
+## Resource: images
+
+### `generate()` / `generatePrice()`
+
+Text-to-image.
+
+```ts
+const job: Job = await client.images.generate({
+  prompt: string,
+  model: string,
+  width?: number,
+  height?: number,
+  seed?: number,
+  steps?: number,
+  guidance?: number,
+  negative_prompt?: string,
+  loras?: Array<{ name: string; weight: number }>,
+  quality?: string,              // model tier, e.g. "low" | "medium" | "high"
+  enhance_prompt?: boolean,      // boost the prompt inside the job
+  webhook_url?: string,
+  webhook_secret?: string,
+});
+```
+
+`generatePrice()` takes the same parameters except `enhance_prompt` and `webhook_*`.
+
+### `transform()` / `transformPrice()`
+
+Image edit (image-to-image).
+
+```ts
+const job = await client.images.transform({
+  prompt: string,
+  model: string,
+  image?: FileInput,             // one source ...
+  images?: FileInput[],          // ... or several (sent as images[]); not both
+  steps?: number,
+  seed?: number,
+  negative_prompt?: string,
+  loras?: Array<{ name: string; weight: number }>,
+  width?: number,
+  height?: number,
+  guidance?: number,
+  quality?: string,
+  enhance_prompt?: boolean,
+  webhook_url?: string,
+  webhook_secret?: string,
+});
+```
+
+The per-model maximum number of sources is `max_input_images` on the model card.
+`transformPrice()` takes the same parameters (pass the same `image` / `images`: some models price
+by input size).
+
+### `upscale()` / `removeBackground()`
+
+```ts
+await client.images.upscale({ image: FileInput, model: string, webhook_url?, webhook_secret? }): Promise<Job>
+await client.images.removeBackground({ image: FileInput, model: string, webhook_url?, webhook_secret? }): Promise<Job>
+```
+
+`upscalePrice()` / `removeBackgroundPrice()`: `model`, plus `image` **or** `width` + `height`.
+
+---
+
+## Resource: audio
+
+### `synthesize()` / `synthesizePrice()`
+
+Text-to-speech, with voice cloning via `ref_audio`.
+
+```ts
+const job = await client.audio.synthesize({
+  text: string,
+  model: string,
+  lang?: string,                 // e.g. "en-us"
+  format?: string,               // "wav" | "flac" | "mp3"
+  speed?: number,
+  sample_rate?: number,
+  mode?: string,                 // "custom_voice" | "voice_clone" | "voice_design"
+  voice?: string,                // for "custom_voice"
+  ref_audio?: FileInput,         // for "voice_clone"
+  ref_text?: string,
+  instruct?: string,             // for "voice_design"
+  webhook_url?: string,
+  webhook_secret?: string,
+});
+```
+
+`synthesizePrice()`: same, but pass `text` **or** `count_text` (character count), no `ref_*`.
+
+### `compose()` / `composePrice()`
+
+Text-to-music, optionally conditioned on a style reference clip.
+
+```ts
+const job = await client.audio.compose({
+  caption: string,
+  model: string,
+  duration: number,              // seconds of music
+  inference_steps?: number,
+  guidance_scale?: number,
+  seed?: number,
+  format?: string,               // "wav" | "flac" | "mp3"
+  lyrics?: string,               // use "[Instrumental]" for instrumentals
+  bpm?: number,                  // 30-300
+  keyscale?: string,
+  timesignature?: number,        // 2, 3, 4 or 6
+  vocal_language?: string,
+  reference_audio?: FileInput,   // style reference; switches the request to multipart
+  webhook_url?: string,
+  webhook_secret?: string,
+});
+```
+
+`composePrice()`: `model`, `duration`, and optionally `inference_steps`, `guidance_scale`,
+`caption`, `lyrics`, `bpm`, `keyscale`, `timesignature`, `vocal_language`.
+
+---
+
+## Resource: video
+
+### `generate()` / `generatePrice()`
+
+Text-to-video.
+
+```ts
+const job = await client.video.generate({
+  prompt: string,
+  model: string,
+  width?: number,
+  height?: number,
+  steps?: number,
+  seed?: number,
+  frames?: number,
+  fps?: number,
+  negative_prompt?: string,
+  guidance?: number,
+  enhance_prompt?: boolean,      // needs a prompt-booster guide for the model
+  webhook_url?: string,
+  webhook_secret?: string,
+});
+```
+
+### `animate()` / `animatePrice()`
+
+Image-to-video. Two input modes, pick one:
+
+- **Keyframes**: `first_frame_image` and, on models that support it, `last_frame_image`.
+- **Reference mode**: `ref_images` and/or `ref_videos`, optionally with `ref_audios`. Mutually
+  exclusive with first/last frame; audio alone is not enough.
+
+```ts
+const job = await client.video.animate({
+  prompt: string,
+  model: string,
+  first_frame_image?: FileInput,
+  last_frame_image?: FileInput,
+  ref_images?: FileInput[],
+  ref_videos?: FileInput[],
+  ref_audios?: FileInput[],
+  width?: number, height?: number,
+  frames?: number, fps?: number,
+  steps?: number, seed?: number,
+  negative_prompt?: string, guidance?: number,
+  enhance_prompt?: boolean,
+  webhook_url?: string, webhook_secret?: string,
+});
+```
+
+List order binds files to prompt tags: `ref_images[0]` is `<Picture 1>`, `ref_videos[0]` is
+`<Video 1>`, `ref_audios[0]` is `<Audio 1>` (`<Audio 2>` if the reference video has its own audio
+track). Numbering is independent per type. Limits come from the model card (`max_ref_images`,
+`max_ref_videos`, `max_ref_audios`, `max_ref_files`); the API never accepts more than 9 images, 1
+video or 3 audios. Throws `Error` for mixed modes, audio-only references or no image source.
+
+`animatePrice()`: `model`, `width`, `height`, `frames`, `fps`, `steps`, `guidance`, plus the
+*counts* `ref_images_count` (0-9), `ref_videos_count` (0-1), `ref_audios_count` (0-3). More than 2
+reference images apply a x2 multiplier, any reference video x3 (highest wins).
+
+### `generateFromAudio()` / `generateFromAudioPrice()`
+
+Audio-to-video: `prompt`, `audio: FileInput` (MP3/WAV/OGG/FLAC), `model`, optional
+`first_frame_image`, `last_frame_image`, `width`, `height`, `frames`, `fps`, `steps`, `seed`,
+`negative_prompt`, `guidance`, webhook params. `generateFromAudioPrice()` takes the sizing
+parameters.
+
+### `describe()` / `describePrice()` / `getDescription()`
+
+Timestamped index of what happens on screen (reads the picture, not the audio).
+
+```ts
+const job = await client.video.describe({
+  model: string,                       // e.g. "Marlin_2B"
+  video_url?: string,                  // exactly one of video_url / video_file
+  video_file?: FileInput,
+  preset?: string,                     // "fast" | "balanced" | "detail" (models with supports_presets)
+  include_metadata?: boolean,          // URL sources only
+  return_result_in_response?: boolean,
+  webhook_url?: string, webhook_secret?: string,
+});
+
+const price = await client.video.describePrice({
+  model: string,
+  video_url?: string,
+  video_file?: FileInput,
+  duration_seconds?: number,
+  platform?: string,                   // youtube | twitter | twitch | kick | tiktok; only with duration_seconds
+  preset?: string,
+  include_metadata?: boolean,
+});
+
+const description = await client.video.getDescription(result: JobResult | string); // VideoDescription
+```
+
+`VideoDescription` has `events`, `scenes` and `meta`. `getDescription()` uses the inline result
+when present (or the raw JSON string you pass), else downloads `result_url` without the API key.
+
+### `upscale()` / `upscalePrice()`
+
+```ts
+await client.video.upscale({ video: FileInput, model: string, scale?: number, webhook_url?, webhook_secret? }): Promise<Job>
+```
+
+`scale` applies to models whose card has a `scale` range (FlashVSR_Tiny: 2-4). `upscalePrice()`
+takes `model` plus `video` **or** `width` + `height` + `duration` (seconds).
+
+To replace a character in a video, use `animate()` with the character as `ref_images` and the
+source motion as `ref_videos`.
+
+---
+
+## Resource: transcription
+
+### `create()` / `createPrice()`
+
+One endpoint for URLs and file uploads, audio and video.
+
+```ts
+const job = await client.transcription.create({
+  model: string,
+  source_url?: string,                 // exactly one of source_url / source_file
+  source_file?: FileInput,
+  include_ts?: boolean,                // implied by ts_level / diarize
+  ts_level?: string,                   // "segment" | "word" | "char" (per model card timestamp_levels)
+  diarize?: boolean,                   // label speakers (models with supports_diarization)
+  lang?: string,                       // ISO code; unset or "auto" = detect
+  include_metadata?: boolean,          // URL sources only
+  return_result_in_response?: boolean,
+  webhook_url?: string,
+  webhook_secret?: string,
+});
+```
+
+`createPrice()` takes the same options plus `platform` and `duration_seconds` (quote without a
+source). Pass the same `ts_level` / `diarize` / `lang` / `include_metadata` as the job, otherwise
+the quote is lower than the charge.
+
+### `getTranscript()`
+
+```ts
+const transcript: Transcript = await client.transcription.getTranscript(result: JobResult, {
+  outputFormat?: string,   // model card info.limits.output_format; "text" forces plain text
+  altFormat?: string,      // pick a rendition from results_alt_formats, e.g. "txt"
+});
+```
+
+Uses the inline `result` if present, otherwise downloads `result_url` with a plain GET that sends
+**no** Authorization header.
+
+**Two result formats**, decided by the model card:
+
+| `info.limits.output_format` | Example model | Result |
+|-----------------------------|---------------|--------|
+| `"json"` | `WhisperLargeV3Ct2` | Always a JSON document: `text`, `language`, `segments` (`start`, `end`, `speaker`, `words`) |
+| `null` | `WhisperLargeV3` | Plain text; timestamps inline (`[0:50 - 1:49] ...`) when requested |
+
+`parseTranscript(raw, { outputFormat? })` does the parsing without a client and never throws (`raw`
+is the result string or an already-decoded object).
+`transcriptOutputFormat(modelCard)` reads the card field.
+
+```ts
+interface Transcript {
+  text: string;
+  format: 'json' | 'text';
+  language: string | null;
+  ts_level: string | null;
+  diarization_available: boolean | null;
+  segments: TranscriptSegment[];   // empty for format "text"
+  raw: string;                     // untouched result string
+}
+interface TranscriptSegment { start; end; text; speaker; words }
+interface TranscriptWord { word; start; end; speaker; score }
+```
+
+---
+
+## Resource: embeddings
+
+```ts
+const job = await client.embeddings.create({
+  input: string | string[],
+  model: string,
+  return_result_in_response?: boolean,
+  webhook_url?: string, webhook_secret?: string,
+});
+```
+
+`createPrice()`: `input`, `model`, `return_result_in_response`.
+
+---
+
+## Resource: ocr
+
+```ts
+const job = await client.ocr.extract({
+  image: FileInput,
+  model: string,
+  language?: string,
+  format?: string,
+  return_result_in_response?: boolean,
+  webhook_url?: string, webhook_secret?: string,
+});
+```
+
+`extractPrice()`: `model`, `image` **or** `width` + `height`, optional `language`.
+
+---
+
+## Resource: prompts
+
+Prompt methods resolve to their result **immediately** (no polling).
+
+### `enhance()` / `enhancePrice()`
+
+```ts
+const result = await client.prompts.enhance({
+  prompt: string,              // min 3 characters
+  type: string,
+  model_slug: string,
+  negative_prompt?: string,
+  image?: FileInput,           // required for images.edits and videos.animations
+}); // EnhancePromptResult: { prompt, negative_prompt }
+```
+
+`type` is one of `images.generations`, `images.edits`, `videos.generations`, `videos.animations`,
+`audio.speech`, `audio.music` (`images.edits` and `videos.animations` also need `image`). Other
+inference types have no prompt booster and are rejected with 422. `enhancePrice()` takes the same
+parameters.
+
+---
+
+## Resource: models
+
+```ts
+const response: ModelsResponse = await client.models.list({
+  limit?: number,              // page size (default 50, server cap 50)
+  page?: number,               // default 1
+  per_page?: number,           // deprecated alias for limit (logs a warning)
+  inference_types?: string[],  // e.g. ["txt2img", "img2img"]
+  tags?: string[],             // e.g. ["new", "beta"]
+  sort?: string,               // id | name | created_at | updated_at, "-" prefix = descending
+});
+
+const models: ModelInfo[] = await client.models.listAll({ inference_types?, tags?, sort? });
+const model = await client.models.get(slug: string); // ModelInfo | undefined
+```
+
+`ModelInfo` has `name`, `slug`, `inference_types`, `status`, `tags`, `info` (with `limits`,
+`features`, `defaults`), `loras`, `languages`, plus computed getters `limits`, `features` and
+`defaults` (each `{}` when absent).
+
+---
+
+## Resource: jobs
+
+Resume or inspect a job by id, for example after a `JobTimeoutError`.
+
+```ts
+const job = client.jobs.get(requestId);           // Job handle, no HTTP request
+const result = await client.jobs.status(requestId); // poll once -> JobResult
+const final = await client.jobs.get(requestId).wait();
+```
+
+---
+
+## Resource: account
+
+**Every call needs an ADMIN key**; an API key gets 403 `insufficient_permissions`
+(`InsufficientPermissionsError`).
+
+| Method | Resolves to | Endpoint |
+|--------|-------------|----------|
+| `account.get()` | `Account` (`balance`, `currency`, `auto_top_up`) | `GET /account` |
+| `account.balance()` | `Balance` | `GET /account/balance` |
+| `account.usage({ from?, to?, group_by? })` | `UsageReport` | `GET /account/usage` |
+| `account.payments({ limit?, page?, per_page? })` | `PaymentsPage` | `GET /account/payments` |
+
+`group_by` is `day`, `hour`, `key`, `type` or `model`. `from` / `to` accept ISO strings or `Date`.
+`limit` defaults to 50 (max 100); `per_page` is an alias. Extra keys are sent as additional query
+parameters.
+
+---
+
+## Resource: keys
+
+`current()` and `currentUsage()` work with any key; everything else needs an ADMIN key.
+
+| Method | Resolves to |
+|--------|-------------|
+| `keys.current()` | `ApiKey` (the calling key) |
+| `keys.currentUsage({ from?, to?, group_by? })` | `UsageReport` (`group_by`: day, hour, type, model) |
+| `keys.list({ limit?, page?, per_page? })` | `ApiKeysPage` |
+| `keys.get(keyId)` | `ApiKey` |
+| `keys.usage(keyId, { from?, to?, group_by? })` | `UsageReport` |
+| `keys.create({ name, expires_at?, limit?, reset_interval?, ip_whitelist?, role? })` | `ApiKeyCreated` |
+| `keys.update(keyId, { active?, expires_at?, limit?, reset_interval?, ip_whitelist? })` | `ApiKey` |
+| `keys.delete(keyId)` | `void` |
+
+`keyId` is a `number` or `string`.
+
+- `create()` makes an API-role key. `reset_interval`: `none` (default), `daily`, `weekly`,
+  `monthly`. `limit` is the spend cap (omit for unlimited). `ip_whitelist` holds at most 20
+  entries. The returned `secret` is shown **once**; store it immediately.
+- `update()` sends only the fields you pass; pass `null` to clear `expires_at` / `limit`.
+  `active: false` disables the key (status `revoked`), `active: true` re-enables it.
+- Creating beyond the account's cap throws `ActiveKeyLimitReachedError`.
+- `list()` returns the account's API-role keys only; ADMIN keys (managed in the dashboard) are not
+  listed.
+
+---
+
+## Job polling
+
+### `Job`
+
+```ts
+class Job {
+  readonly requestId: string;
+
+  status(options?: { signal?: AbortSignal }): Promise<JobResult>; // poll once
+  wait(options?: WaitOptions): Promise<JobResult>;  // throws JobTimeoutError (has .requestId) on timeout
+  isDone(): Promise<boolean>;                        // each makes an HTTP request
+  isError(): Promise<boolean>;
+  toJSON(): { request_id: string };
+}
+
+interface WaitOptions {
+  pollInterval?: number;     // first delay between polls in ms (default 1000)
+  maxWait?: number;          // give up after this many ms (default 300 000)
+  backoffFactor?: number;    // interval multiplier after each poll (default 1.5)
+  maxInterval?: number;      // interval cap in ms (default 10 000)
+  onStatus?: (result: JobResult) => void; // every polled status
+  signal?: AbortSignal;      // stop waiting (rejects with the abort reason)
+}
+```
+
+`wait()` resolves when the job is `done` **or** `error`; a failed job is not thrown, check
+`result.status`. A timeout or abort does not cancel the job on the server: resume with
+`client.jobs.get(requestId).wait()`.
+
+---
+
+## Realtime (WebSocket)
+
+Live job status over one WebSocket connection.
+
+### `client.realtime()`
+
+```ts
+const rt: Realtime = client.realtime(clientId?: string | number, {
+  wsUrl?: string,              // falls back to DEAPI_WS_URL (default "wss://soketi.deapi.ai")
+  appKey?: string,             // falls back to DEAPI_WS_APP_KEY (default: the public app key)
+  connectTimeout?: number,     // ms (default 30 000)
+  WebSocket?: WebSocketConstructor, // default globalThis.WebSocket; pass the `ws` package on Node 18/20
+});
+```
+
+`clientId` is the "Client ID" from the dashboard, an opaque string. `DEAPI_CLIENT_ID` is used only
+when the argument is not passed; an explicit argument always wins. Servers handling many users
+should pass it per user. `wsUrl` and `appKey` are only needed for non-production environments.
+
+### `Realtime`
+
+```ts
+class Realtime {
+  readonly clientId: string;
+  readonly connected: boolean;         // is the socket currently up
+  connect(): Promise<this>;            // open the socket and subscribe to your channel
+  close(): Promise<void>;              // idempotent; pending wait() calls and events() iterators stop
+  [Symbol.asyncDispose](): Promise<void>;
+  wait(job: Job | string, options?: {
+    onProgress?: (event: JobStatusEvent) => unknown, // may be async; it is awaited
+    maxWait?: number,                  // ms (default 300 000)
+    pollInterval?: number,             // ms between HTTP checks (default 10 000)
+    signal?: AbortSignal,              // stop waiting (the job keeps running)
+  }): Promise<JobResult>;              // throws JobTimeoutError (has .requestId) after maxWait
+  events(options?: { signal?: AbortSignal }): AsyncGenerator<JobStatusEvent>; // all status events on the channel; ends when closed
+}
+```
+
+`client.realtime()` throws when neither `clientId` nor `DEAPI_CLIENT_ID` is set. `client.close()`
+closes every session the client opened. With TypeScript 5.2+:
+
+```ts
+await using rt = await client.realtime(clientId).connect();
+```
+
+`wait()` accepts a `Job` or a request id:
+
+- WebSocket events drive progress and completion. On `done` the SDK fetches the final `JobResult`
+  over HTTP (fresh signed `result_url`, all fields).
+- Failed jobs are **usually not** announced over WebSocket. `wait()` checks the job status over HTTP
+  right away, every `pollInterval`, and right after every reconnect. A failed job resolves with
+  `status === 'error'`, exactly like `Job.wait()`; it is not thrown.
+- Open the connection **before** submitting jobs so no event is missed. A job that finished earlier
+  is still returned thanks to the immediate check.
+
+The connection reconnects automatically with exponential backoff and re-subscribes. Events sent
+while disconnected are lost; `wait()` compensates with the HTTP check after reconnecting. Fatal
+failures (channel authorization refused, a "do not reconnect" close code) throw `RealtimeError`.
+
+---
+
+## Types
+
+```ts
+interface JobResult {
+  status: 'pending' | 'processing' | 'done' | 'error';
+  preview?: string | null;
+  result_url?: string | null;
+  results_alt_formats?: Record<string, unknown> | null; // { jpg: '...', webp: '...' }
+  result?: string | null;                 // inline result (return_result_in_response: true)
+  progress?: number | null;               // 0-100
+  error_code?: string | null;             // on failure: WORKER_TIMEOUT | WORKER_ERROR | PROCESSING_ERROR
+  error_reason?: string | null;
+  retryable?: boolean | null;
+  refunded?: boolean | null;
+  failed_at?: string | null;
+  price?: Record<string, unknown> | number | null; // actual cost, e.g. { amount: 0.01, is_estimated: false }
+  metadata?: Record<string, unknown> | null;
+  prompt_boosted?: boolean | null;
+  prompt_boost?: PromptBoost | null;
+}
+
+interface JobStatusEvent {               // realtime status event
+  request_id: string;
+  status: string;                         // "processing" (repeated with growing progress) | "done"
+  progress?: number | null;               // 0-100
+  preview?: string | null;                // base64 data URI preview (image jobs)
+  result_url?: string | null;             // only on "done"; signed, expires
+}
+
+interface PriceResult {
+  price?: number | null;                  // absent when estimate_basis is "unavailable"
+  is_estimated?: boolean | null;
+  estimate_basis?: string | null;         // request_params | model_history | model_default | unavailable
+}
+interface Balance { balance: number }
+interface ModelsResponse { data: ModelInfo[]; links; meta } // meta.current_page, last_page, per_page, total
+interface EnhancePromptResult { prompt: string; negative_prompt?: string | null }
+```
+
+Every response type also has an index signature: fields the SDK does not know yet are kept.
+
+Account and key types: `Account`, `AutoTopUp`, `Payment`, `PaymentsPage`, `UsageReport`
+(`totals`, `groups`), `ApiKey` (never contains the secret), `ApiKeyCreated` (adds `secret`),
+`ApiKeysPage`. Video: `VideoDescription`, `VideoEvent`. All are exported from the package root.
+
+```ts
+const JobStatus = { PENDING: 'pending', PROCESSING: 'processing', DONE: 'done', ERROR: 'error' } as const;
+const InferenceType = { TXT2IMG: 'txt2img', IMG2IMG: 'img2img', TXT2AUDIO: 'txt2audio', ... } as const;
+```
+
+`JobStatus` and `InferenceType` are both a value (the constants) and a type (the union of values).
+
+---
+
+## Errors
+
+Import everything from the package root: `import { ... } from 'deapi-sdk'`.
+
+```
+DeapiError                              // .message  .statusCode  .body  .code  .cause
+├── AuthenticationError                 // 401  missing_key | invalid_key | key_expired | key_revoked
+├── PaymentRequiredError                // 402
+│   └── KeyLimitExceededError           // 402  key_limit_exceeded - the KEY's spend limit
+├── PermissionDeniedError               // 403  unknown code
+│   ├── IpNotAllowedError               // 403  ip_not_allowed
+│   ├── InsufficientPermissionsError    // 403  insufficient_permissions
+│   └── AccountSuspendedError           // 403  without a code
+├── NotFoundError                       // 404
+├── PayloadTooLargeError                // 413
+├── ValidationError                     // 422  .errors
+│   ├── InsufficientBalanceError        // 422  insufficient_balance - the ACCOUNT is out of credit
+│   └── ActiveKeyLimitReachedError      // 422  active_key_limit_reached
+├── RateLimitError                      // 429  .retryAfter  .limitType
+├── ServerError                         // 5xx
+├── NetworkError                        // connection failure / timeout; .neverSent
+├── RealtimeError                       // fatal WebSocket connection / subscription failure; .closeCode
+├── InvalidSignatureError               // webhook signature / timestamp check failed
+└── JobTimeoutError                     // polling exceeded maxWait; .requestId
+```
+
+| Property | Meaning |
+|----------|---------|
+| `code` | Machine-readable code from the API body (`undefined` if absent) |
+| `statusCode` | HTTP status (`undefined` for `NetworkError` / `JobTimeoutError`) |
+| `message` | Human-readable message |
+| `body` | Parsed response body, if any |
+| `name` | The class name, e.g. `"RateLimitError"` |
+
+Specific properties:
+
+```ts
+class ValidationError extends DeapiError {
+  readonly errors: Record<string, string[]>;   // { field: ['message', ...] }
+}
+
+class KeyLimitExceededError extends PaymentRequiredError {
+  readonly limit: number | undefined;
+  readonly used: number | undefined;
+  readonly remaining: number | undefined;
+  readonly resetsAt: string | undefined;       // ISO datetime
+}
+
+class RateLimitError extends DeapiError {
+  readonly retryAfter: number;                 // seconds (Retry-After header), 0 when absent
+  readonly limitType: string;                  // X-RateLimit-Type, e.g. "minute" or "daily"
+}
+
+class NetworkError extends DeapiError {
+  readonly neverSent: boolean;                 // the connection was never established
+}
+
+class JobTimeoutError extends DeapiError {
+  readonly requestId: string | undefined;      // resume: client.jobs.get(requestId).wait()
+}
+
+class RealtimeError extends DeapiError {
+  readonly closeCode: number | undefined;      // WebSocket close code, when caused by one
+}
+```
+
+`RealtimeError` covers fatal realtime failures, such as the channel authorization being refused (a
+`clientId` that does not belong to this API key) or the server refusing the connection. HTTP
+authentication failures during the channel authorization surface as the usual
+`AuthenticationError` / `PermissionDeniedError`.
+
+`KeyLimitExceededError` (402) is the **key's** spend limit; `InsufficientBalanceError` (422) means
+the **account** has no credit. They need different fixes (raise the key's limit vs. top up).
+
+`instanceof` follows the hierarchy: test subclasses first. Catch `PermissionDeniedError` to handle
+every 403 and `ValidationError` to handle every 422.
+
+Local argument errors (bare string as a file, `image` with `images`, invalid webhook params, mixed
+video input modes) throw `Error` / `TypeError` before any request. A caller's aborted `signal`
+rejects with the abort reason.
+
+### Retry policy
+
+Up to `maxRetries` attempts with exponential backoff (1 s, 2 s, 4 s, ... capped at 8 s). A 429
+waits for `Retry-After` (at least 1 s, at most `maxRetryAfter`).
+
+| Request | Retried on |
+|---------|-----------|
+| `GET` (job status, models, account, keys) | 429, 5xx, network errors |
+| Every other method: job-creating `POST` (price quotes are POSTs too), `PATCH`, `DELETE` | 429, or when the connection was never established |
+
+Non-idempotent requests are **never** retried after a timeout or a 5xx, because the server may
+already have accepted (and billed) the job. After a `NetworkError` / `ServerError` on submission,
+check your jobs before resubmitting.
+
+---
+
+## Webhook utilities
+
+```ts
+import { verifySignature, constructEvent, InvalidSignatureError } from 'deapi-sdk';
+```
+
+Both use `node:crypto` (HMAC-SHA256, constant-time comparison).
+
+### `verifySignature()`
+
+Verify a webhook's signature; throws `InvalidSignatureError` on failure.
+
+```ts
+verifySignature({
+  payload: string | Uint8Array | ArrayBuffer, // raw request body (Buffer works)
+  signature: string,             // X-DeAPI-Signature header ("sha256=<hex>")
+  timestamp: string,             // X-DeAPI-Timestamp header (unix seconds)
+  secret: string,                // the webhook_secret you passed when creating the job
+  tolerance?: number,            // max age in ms (default 300 000; 0 disables the age check)
+}): void
+```
+
+### `constructEvent()`
+
+Verify and parse into a `WebhookEvent`. Same parameters as `verifySignature()`.
+
+```ts
+interface WebhookEvent {
+  event: string;                 // "job.completed" | "job.processing" | "job.failed"
+  delivery_id: string;
+  timestamp: string;
+  data: WebhookEventData;
+  readonly type: string;         // alias for event (non-enumerable)
+}
+
+interface JobPrice {
+  amount: number;
+  is_estimated: boolean;         // job.completed may report an estimate first
+}
+
+interface WebhookEventData {     // unknown extra fields are kept
+  job_request_id: string;
+  status: string;                // "processing" | "done" | "error"
+  previous_status?: string | null;
+  job_type?: string | null;
+  started_at?: string | null;          // job.processing
+  completed_at?: string | null;        // job.completed
+  result_url?: string | null;          // job.completed
+  processing_time_ms?: number | null;  // job.completed
+  price?: JobPrice | null;             // job.completed, job.failed (on failure: read jobs.status for the final amount)
+  failed_at?: string | null;           // job.failed
+  error_code?: string | null;          // job.failed: WORKER_TIMEOUT | WORKER_ERROR | PROCESSING_ERROR
+  error_reason?: string | null;        // job.failed: open list, e.g. SOURCE_PRIVATE, TIMEOUT
+  retryable?: boolean | null;          // job.failed: resubmitting the same request could succeed
+  refunded?: boolean | null;           // job.failed: the upfront charge was returned
+}
+```
+
+`constructEvent()` rejects bad signatures and timestamps outside `tolerance`, but an identical
+delivery replayed within that window still verifies. Deduplicate on `event.delivery_id` (e.g.
+store it with a TTL longer than `tolerance`) so a retried or replayed delivery is processed once.
+
+---
+
+## Files
+
+```ts
+type BinaryData = Blob | Uint8Array | ArrayBuffer;
+interface FileData { data: BinaryData; filename?: string; contentType?: string }
+type FileInput = BinaryData | FileData;
+
+fileFromPath(path: string, options?: { filename?: string; contentType?: string }): Promise<FileData>
+guessContentType(filename: string): string   // by extension, "application/octet-stream" when unknown
+```
+
+`fileFromPath()` (Node.js) reads a local file and guesses its content type; it is the explicit way
+to upload from disk. A `File` keeps its own name and type. Bytes without a name are sent as
+`<param>.bin` / `application/octet-stream`; wrap them as `{ data, filename }` so the API sees the
+real type. A bare `string` throws `TypeError`.
+
+---
+
+## Low-level HTTP
+
+`client.http` is the `HttpClient` every resource uses: auth headers, error mapping and the retry
+policy above. Use it for endpoints the SDK does not wrap yet.
+
+```ts
+client.http.url(path: string): string                  // `${baseUrl}/api/v2/${path}`
+client.http.get<T>(url, { params?, headers?, signal? }): Promise<T>
+client.http.post<T>(url, { json? | data? + files?, params?, headers?, signal? }): Promise<T>
+client.http.patch<T>(url, { json?, headers?, signal? }): Promise<T>
+client.http.delete<T>(url, { params?, headers?, signal? }): Promise<T>
+client.http.request<T>(method, url, options): Promise<T>
+```
+
+- `json` sends a JSON body; `data` (fields) and `files` (`{ field: FileInput }` or
+  `[field, FileInput][]` to repeat a field such as `images[]`) send multipart. Not both.
+- Resolves to the parsed JSON body (`{}` for an empty 2xx). Errors are the typed errors above.
+- `parseRetryAfter(header)` parses a `Retry-After` value (seconds or HTTP date) into seconds.
+
+---
+
+## Environment variables
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `DEAPI_API_KEY` | *(required)* | API key, `sk-dp-<id>-<secret>` |
+| `DEAPI_BASE_URL` | `https://api.deapi.ai` | API base URL |
+| `DEAPI_API_VERSION` | `v2` | API version (only `v2` is accepted) |
+| `DEAPI_FILL_MODEL_DEFAULTS` | on | `0` / `false` / `no` / `off` stops the SDK filling unset parameters from model-card defaults |
+| `DEAPI_CLIENT_ID` | *(none)* | Client ID for `client.realtime()` when `clientId` is not passed |
+| `DEAPI_WS_URL` | `wss://soketi.deapi.ai` | WebSocket URL (non-production environments only) |
+| `DEAPI_WS_APP_KEY` | public app key | WebSocket app key (non-production environments only) |
+
+Explicit constructor options always win over the environment.

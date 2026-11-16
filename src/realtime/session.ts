@@ -1,0 +1,321 @@
+/**
+ * Public realtime session: {@link Realtime}.
+ *
+ * @module
+ */
+
+import { readEnv } from '../config.js';
+import { JobTimeoutError, RealtimeError } from '../errors.js';
+import type { HttpClient } from '../http.js';
+import { Job } from '../polling.js';
+import type { JobResult, JobStatusEvent } from '../types/common.js';
+import { JobStatus } from '../types/enums.js';
+import { abortError, asyncDisposeSymbol, isPlainObject } from '../utils.js';
+import { VERSION } from '../version.js';
+import { Closed, Engine, RECONNECTED, type SinkItem, type WebSocketConstructor } from './engine.js';
+import * as protocol from './protocol.js';
+
+/** Options for {@link DeapiClient.realtime}. */
+export interface RealtimeOptions {
+  /** WebSocket URL (`ws://` or `wss://`). Default: `DEAPI_WS_URL` or the production server. */
+  wsUrl?: string | undefined;
+  /** Pusher app key. Default: `DEAPI_WS_APP_KEY` or the public production key. */
+  appKey?: string | undefined;
+  /** How long `connect()` may take, in **milliseconds**. Default 30 000. */
+  connectTimeout?: number | undefined;
+  /**
+   * WebSocket implementation. Default: `globalThis.WebSocket` (Node.js >= 22, Deno, Bun, browsers).
+   * On older Node.js versions pass the `ws` package: `import WebSocket from 'ws'`, then
+   * `client.realtime(clientId, { WebSocket })`. The SDK calls it as
+   * `new WebSocket(url, [], { headers: { 'User-Agent': ... }, maxPayload })`; WHATWG
+   * implementations ignore the third argument. Node's native `globalThis.WebSocket` is called as
+   * `new WebSocket(url, { protocols: [], headers })` so the User-Agent header is sent.
+   */
+  WebSocket?: WebSocketConstructor | undefined;
+}
+
+/** Called with every status event of the awaited job. May be `async`; it is awaited. */
+export type ProgressCallback = (event: JobStatusEvent) => unknown;
+
+/** A submitted job: a {@link Job} handle (or anything with `requestId` / `request_id`) or its request ID. */
+export type JobRef = string | { readonly requestId: string } | { readonly request_id: string };
+
+export interface RealtimeWaitOptions {
+  /** Called with every status event of this job (progress updates, `done`, ...). */
+  onProgress?: ProgressCallback | undefined;
+  /** Give up (throw {@link JobTimeoutError}) after this many ms. Default 300 000 (5 min). */
+  maxWait?: number | undefined;
+  /** Also check the job status over HTTP this often, in ms. Default 10 000. */
+  pollInterval?: number | undefined;
+  /** Abort waiting (the job keeps running on the server). */
+  signal?: AbortSignal | undefined;
+}
+
+export interface RealtimeEventsOptions {
+  /** Stop iterating: the iterator throws the signal's reason. */
+  signal?: AbortSignal | undefined;
+}
+
+const TERMINAL: ReadonlySet<string> = new Set([JobStatus.DONE, JobStatus.ERROR]);
+/** After the socket reports a terminal status, re-check the job over HTTP this often until it agrees (ms). */
+const CONFIRM_INTERVAL = 1000;
+
+function requestIdOf(job: JobRef): string {
+  let requestId: unknown;
+  if (typeof job === 'string') requestId = job;
+  else if (job && typeof job === 'object') {
+    requestId = 'requestId' in job ? job.requestId : (job as { request_id?: unknown }).request_id;
+  }
+  if (typeof requestId !== 'string' || !requestId) throw new Error('request_id must not be empty');
+  return requestId;
+}
+
+function isTerminal(status: string): boolean {
+  return TERMINAL.has(status);
+}
+
+function authSignature(resp: unknown): string {
+  const auth = isPlainObject(resp) ? resp.auth : undefined;
+  if (typeof auth !== 'string' || !auth) {
+    throw new RealtimeError('Channel authorization response did not include an auth signature');
+  }
+  return auth;
+}
+
+function raiseClosed(item: Closed): never {
+  if (item.error !== undefined) throw item.error;
+  throw new RealtimeError('The realtime session was closed');
+}
+
+function checkPositive(name: string, value: number): void {
+  if (!(typeof value === 'number' && value > 0)) throw new RangeError(`${name} must be positive`);
+}
+
+function timeoutError(requestId: string, maxWait: number): JobTimeoutError {
+  return new JobTimeoutError(
+    `Job ${requestId} did not complete within ${maxWait} ms. The job is still running on the server; ` +
+      `resume waiting with client.jobs.get('${requestId}').wait() or check it once with ` +
+      `client.jobs.status('${requestId}').`,
+    { requestId },
+  );
+}
+
+/** Unbounded single-consumer queue with a timed, abortable `get()`. @internal */
+class Inbox<T> {
+  private readonly items: T[] = [];
+  private waiter: (() => void) | undefined;
+
+  put = (item: T): void => {
+    this.items.push(item);
+    const waiter = this.waiter;
+    this.waiter = undefined;
+    waiter?.();
+  };
+
+  /** Next item, or `undefined` after `timeout` ms (no timeout when omitted). */
+  async get(timeout?: number, signal?: AbortSignal): Promise<T | undefined> {
+    for (;;) {
+      if (signal?.aborted) throw signal.reason ?? abortError();
+      if (this.items.length > 0) return this.items.shift();
+      const woke = await new Promise<boolean>((resolve, reject) => {
+        const done = (value: boolean, err?: unknown): void => {
+          if (timer !== undefined) clearTimeout(timer);
+          signal?.removeEventListener('abort', onAbort);
+          if (this.waiter === onWake) this.waiter = undefined;
+          if (err !== undefined) reject(err);
+          else resolve(value);
+        };
+        const onWake = (): void => done(true);
+        const onAbort = (): void => done(false, signal?.reason ?? abortError());
+        const timer = timeout === undefined ? undefined : setTimeout(() => done(false), Math.max(0, timeout));
+        this.waiter = onWake;
+        signal?.addEventListener('abort', onAbort, { once: true });
+      });
+      if (!woke) return undefined;
+    }
+  }
+}
+
+/**
+ * Real-time job status updates over one WebSocket connection.
+ *
+ * Create it with {@link DeapiClient.realtime}, then `connect()`:
+ *
+ * @example
+ * await using rt = await client.realtime(process.env.DEAPI_CLIENT_ID).connect();
+ * const job = await client.images.generate({ prompt: 'a cat in space', model: 'Flux1schnell' });
+ * const result = await rt.wait(job, { onProgress: (e) => console.log(e.progress) });
+ *
+ * The connection subscribes to the private channel of `clientId` (the Client ID shown in your
+ * deAPI dashboard), reconnects automatically with backoff and re-authorizes the channel after
+ * every reconnect. Call `close()` (or let `await using` / `client.close()` do it) when done.
+ */
+export class Realtime {
+  private readonly http: HttpClient;
+  private readonly resolvedClientId: string;
+  private readonly authUrl: string;
+  /** @internal */
+  readonly engine: Engine;
+  /** @internal After the socket reports done/error, re-check over HTTP this often (ms). Tunable in tests. */
+  confirmInterval = CONFIRM_INTERVAL;
+
+  /**
+   * Prefer {@link DeapiClient.realtime}. Throws when no client ID is available (argument or
+   * `DEAPI_CLIENT_ID`), `wsUrl` is not a `ws://` / `wss://` URL or `connectTimeout` is not positive.
+   */
+  constructor(http: HttpClient, clientId?: string | number | null, options: RealtimeOptions = {}) {
+    this.http = http;
+    const resolvedId =
+      clientId !== undefined && clientId !== null ? String(clientId).trim() : (readEnv('DEAPI_CLIENT_ID') ?? '').trim();
+    if (!resolvedId) {
+      throw new Error(
+        'clientId is required: pass clientId (the Client ID shown in your deAPI dashboard) ' +
+          'or set the DEAPI_CLIENT_ID environment variable.',
+      );
+    }
+    const connectTimeout = options.connectTimeout ?? 30_000;
+    checkPositive('connectTimeout', connectTimeout);
+    this.resolvedClientId = resolvedId;
+    const url = protocol.buildUrl(
+      options.wsUrl || readEnv('DEAPI_WS_URL') || protocol.DEFAULT_WS_URL,
+      options.appKey || readEnv('DEAPI_WS_APP_KEY') || protocol.DEFAULT_APP_KEY,
+      VERSION,
+    );
+    this.authUrl = `${http.config.baseUrl.replace(/\/+$/, '')}${protocol.BROADCASTING_AUTH_PATH}`;
+    this.engine = new Engine({
+      url,
+      channel: protocol.channelFor(resolvedId),
+      authorize: (socketId, channel, signal) => this.authorize(socketId, channel, signal),
+      userAgent: http.config.userAgent,
+      connectTimeout,
+      WebSocket: options.WebSocket,
+      logger: http.logger,
+    });
+  }
+
+  /** The Client ID whose private channel this session listens to. */
+  get clientId(): string {
+    return this.resolvedClientId;
+  }
+
+  /** True while the channel subscription is live (false while reconnecting or after close). */
+  get connected(): boolean {
+    return this.engine.connected;
+  }
+
+  /**
+   * Open the connection and subscribe. Throws {@link RealtimeError} if that fails (or the API's
+   * error, e.g. {@link AuthenticationError}, when the channel authorization is refused).
+   * Resolves to this session, so `await using rt = await client.realtime(id).connect()` works.
+   */
+  async connect(): Promise<this> {
+    await this.engine.start();
+    return this;
+  }
+
+  /** Close the connection. Pending {@link wait} calls and {@link events} iterators stop. Idempotent. */
+  async close(): Promise<void> {
+    await this.engine.close();
+  }
+
+  /** `await using` support: closes the session. */
+  async [asyncDisposeSymbol](): Promise<void> {
+    await this.close();
+  }
+
+  private async authorize(socketId: string, channel: string, signal: AbortSignal): Promise<string> {
+    const resp = await this.http.post(this.authUrl, { json: { socket_id: socketId, channel_name: channel }, signal });
+    return authSignature(resp);
+  }
+
+  /**
+   * Wait for a job to finish and return its final {@link JobResult}.
+   *
+   * Status events from the socket drive `onProgress` and completion; the returned result always
+   * comes from the job status endpoint (fresh `result_url`, all fields). Failed jobs are usually
+   * not announced over the socket, so the status is also checked over HTTP right away, every
+   * `pollInterval` ms, after each reconnect and as soon as the socket reports `done` or `error`.
+   * A failed job is returned with `status === 'error'`, like {@link Job.wait}.
+   *
+   * Throws {@link JobTimeoutError} after `maxWait` ms, and {@link RealtimeError} when the session
+   * is closed or fails for good while waiting.
+   */
+  async wait(job: JobRef, options: RealtimeWaitOptions = {}): Promise<JobResult> {
+    const { onProgress, maxWait = 300_000, pollInterval = 10_000, signal } = options;
+    checkPositive('maxWait', maxWait);
+    checkPositive('pollInterval', pollInterval);
+    this.engine.requireStarted();
+    const requestId = requestIdOf(job);
+    const handle = new Job(requestId, this.http, this.http.resolveEndpoint('request_status'));
+    const statusOptions = signal ? { signal } : {};
+    const inbox = new Inbox<SinkItem>();
+    const sinkId = this.engine.addSink(requestId, inbox.put);
+    try {
+      const deadline = performance.now() + maxWait;
+      let result = await handle.status(statusOptions);
+      if (isTerminal(result.status)) return result;
+      let nextCheck = performance.now() + pollInterval;
+      let doneSeen = false; // the socket reported done/error; confirm over HTTP until the endpoint agrees
+      for (;;) {
+        const now = performance.now();
+        if (now >= deadline) throw timeoutError(requestId, maxWait);
+        const item = await inbox.get(Math.min(nextCheck, deadline) - now, signal);
+        if (item instanceof Closed) raiseClosed(item);
+        if (item !== undefined && item !== RECONNECTED) {
+          if (onProgress) {
+            const outcome = onProgress(item);
+            if (outcome && typeof (outcome as PromiseLike<unknown>).then === 'function') await outcome;
+          }
+          if (!isTerminal(item.status)) continue;
+          doneSeen = true;
+          nextCheck = Math.min(nextCheck, performance.now());
+        }
+        if (item === undefined || item === RECONNECTED || performance.now() >= nextCheck) {
+          result = await handle.status(statusOptions);
+          if (isTerminal(result.status)) return result;
+          nextCheck = performance.now() + (doneSeen ? this.confirmInterval : pollInterval);
+        }
+      }
+    } finally {
+      this.engine.removeSink(sinkId);
+    }
+  }
+
+  /**
+   * Iterate over status events of every job on the channel, as they arrive.
+   *
+   * Only events received after iteration starts are yielded; the iterator ends when the session is
+   * closed and throws if the connection fails for good. Events sent while the connection was down
+   * are not replayed. Leaving the loop (`break`) unregisters the listener.
+   *
+   * @example
+   * for await (const event of rt.events()) console.log(event.request_id, event.status, event.progress);
+   */
+  async *events(options: RealtimeEventsOptions = {}): AsyncGenerator<JobStatusEvent, void, undefined> {
+    const { signal } = options;
+    this.engine.requireStarted();
+    const inbox = new Inbox<SinkItem>();
+    const sinkId = this.engine.addSink(null, inbox.put);
+    try {
+      for (;;) {
+        const item = await inbox.get(undefined, signal);
+        if (item instanceof Closed) {
+          if (item.error !== undefined) throw item.error;
+          return;
+        }
+        if (item !== undefined && item !== RECONNECTED) yield item;
+      }
+    } finally {
+      this.engine.removeSink(sinkId);
+    }
+  }
+
+  toString(): string {
+    return `Realtime(clientId=${JSON.stringify(this.clientId)}, connected=${this.connected})`;
+  }
+
+  /** Keeps `console.log(rt)` short and free of the client's API key. */
+  [Symbol.for('nodejs.util.inspect.custom')](): string {
+    return this.toString();
+  }
+}

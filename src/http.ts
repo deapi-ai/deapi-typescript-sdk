@@ -18,17 +18,25 @@ import {
   ServerError,
   ValidationError,
 } from './errors.js';
-import { normalizeFile, type FileInput, type NormalizedFile } from './files.js';
+import { normalizeFile, type BinaryData, type FileInput, type NormalizedFile } from './files.js';
 import { anySignal, isPlainObject, sleep as defaultSleep, toNumber } from './utils.js';
 
 /** A multipart form field value. Arrays are sent as repeated fields (e.g. `images[]`). */
 export type FormValue = string | number | boolean | null | undefined | Array<string | number | boolean>;
 
-/** A multipart file part: a normalized file, or any {@link FileInput}. */
-export type FilePart = NormalizedFile | FileInput;
+/**
+ * A file given as a tuple, like the Python SDK's / httpx's `(filename, content[, content_type])`.
+ * A missing filename falls back to `<field>.bin`; a missing content type is guessed from the filename.
+ */
+export type FileTuple =
+  | readonly [filename: string | null | undefined, content: BinaryData]
+  | readonly [filename: string | null | undefined, content: BinaryData, contentType: string | null | undefined];
+
+/** A multipart file part: a normalized file, any {@link FileInput}, or a {@link FileTuple}. */
+export type FilePart = NormalizedFile | FileInput | FileTuple;
 
 /** Multipart files: a mapping or a list of `[field, part]` pairs (repeat a field for `name[]`). */
-export type RequestFiles = Record<string, FilePart> | Array<[string, FilePart]>;
+export type RequestFiles = Record<string, FilePart> | ReadonlyArray<readonly [string, FilePart]>;
 
 export type QueryValue = string | number | boolean | null | undefined | Array<string | number | boolean>;
 
@@ -64,10 +72,25 @@ function isNormalizedFile(part: FilePart): part is NormalizedFile {
   return (
     typeof part === 'object' &&
     part !== null &&
+    !Array.isArray(part) &&
     'blob' in part &&
     'filename' in part &&
     (part as NormalizedFile).blob instanceof Blob
   );
+}
+
+/** Turn any accepted {@link FilePart} into a {@link NormalizedFile} for the form field `field`. */
+export function normalizeFilePart(part: FilePart, field: string): NormalizedFile {
+  if (isNormalizedFile(part)) return part;
+  const paramName = field.replace(/\[\]$/, '');
+  if (Array.isArray(part)) {
+    const [filename, content, contentType] = part as FileTuple;
+    return normalizeFile(
+      { data: content, filename: filename ?? undefined, contentType: contentType ?? undefined },
+      paramName,
+    );
+  }
+  return normalizeFile(part as FileInput, paramName);
 }
 
 /** Parse a `Retry-After` header (seconds or HTTP-date) into seconds; garbage -> 0. */
@@ -139,18 +162,22 @@ export class HttpClient {
     };
   }
 
+  /** `GET` (retried on 429, 5xx and network errors). `url` is absolute or relative to the API prefix. */
   get<T = any>(url: string, options: Pick<RequestOptions, 'params' | 'signal' | 'headers'> = {}): Promise<T> {
     return this.request<T>('GET', url, options);
   }
 
+  /** `POST` with a JSON body (`json`) or a multipart body (`data` / `files`). */
   post<T = any>(url: string, options: Omit<RequestOptions, 'params'> & { params?: RequestOptions['params'] } = {}): Promise<T> {
     return this.request<T>('POST', url, options);
   }
 
+  /** `PATCH` with a JSON body. */
   patch<T = any>(url: string, options: Pick<RequestOptions, 'json' | 'signal' | 'headers'> = {}): Promise<T> {
     return this.request<T>('PATCH', url, options);
   }
 
+  /** `DELETE`. An empty response body resolves to `{}`. */
   delete<T = any>(url: string, options: Pick<RequestOptions, 'signal' | 'headers' | 'params'> = {}): Promise<T> {
     return this.request<T>('DELETE', url, options);
   }
@@ -158,9 +185,11 @@ export class HttpClient {
   /**
    * Send a request and return the parsed JSON body (`{}` for an empty 2xx).
    *
-   * GET/HEAD/OPTIONS are retried on 429, 5xx and network errors. Other methods are retried only
-   * when the request provably did not reach processing: 429, or a connection that was never
-   * established. Retrying anything else could resubmit (and double-charge) an accepted job.
+   * `url` is absolute (e.g. from {@link resolveEndpoint}) or a path relative to the API prefix
+   * (`keys/5`). GET/HEAD/OPTIONS are retried on 429, 5xx and network errors. Other methods are
+   * retried only when the request provably did not reach processing: 429, or a connection that was
+   * never established. Retrying anything else could resubmit (and double-charge) an accepted job.
+   * The timeout covers each attempt from sending until the response body has been read.
    */
   async request<T = any>(method: string, url: string, options: RequestOptions = {}): Promise<T> {
     const upper = method.toUpperCase();
@@ -169,9 +198,7 @@ export class HttpClient {
 
     for (let attempt = 0; attempt <= this.config.maxRetries; attempt++) {
       try {
-        const response = await this.send(upper, fullUrl, options);
-        await this.raiseForStatus(response);
-        return (await this.parseSuccess(response)) as T;
+        return (await this.attempt(upper, fullUrl, options)) as T;
       } catch (err) {
         if (!(err instanceof RateLimitError || err instanceof ServerError || err instanceof NetworkError)) {
           throw err;
@@ -186,8 +213,9 @@ export class HttpClient {
   }
 
   private buildUrl(url: string, params: RequestOptions['params']): string {
-    if (!params) return url;
-    const u = new URL(url);
+    const base = /^https?:\/\//i.test(url) ? url : this.url(url);
+    if (!params) return base;
+    const u = new URL(base);
     for (const [key, value] of Object.entries(params)) {
       if (value === undefined || value === null) continue;
       if (Array.isArray(value)) {
@@ -214,9 +242,11 @@ export class HttpClient {
         }
       }
       const files = options.files ?? [];
-      const pairs: Array<[string, FilePart]> = Array.isArray(files) ? files : Object.entries(files);
+      const pairs: ReadonlyArray<readonly [string, FilePart]> = Array.isArray(files)
+        ? (files as ReadonlyArray<readonly [string, FilePart]>)
+        : Object.entries(files as Record<string, FilePart>);
       for (const [field, part] of pairs) {
-        const nf = isNormalizedFile(part) ? part : normalizeFile(part, field.replace(/\[\]$/, ''));
+        const nf = normalizeFilePart(part, field);
         const blob = nf.blob.type === nf.contentType ? nf.blob : new Blob([nf.blob], { type: nf.contentType });
         form.append(field, blob, nf.filename);
       }
@@ -228,7 +258,8 @@ export class HttpClient {
     return {};
   }
 
-  private async send(method: string, url: string, options: RequestOptions): Promise<Response> {
+  /** One attempt: send, map the status, read and parse the body, all under the client timeout. */
+  private async attempt(method: string, url: string, options: RequestOptions): Promise<unknown> {
     const { body, contentType } = this.buildBody(options);
     const headers: Record<string, string> = { ...this.defaultHeaders(), ...(options.headers ?? {}) };
     if (contentType) headers['Content-Type'] = contentType;
@@ -243,22 +274,43 @@ export class HttpClient {
       const init: RequestInit = { method, headers };
       if (body !== undefined) init.body = body;
       if (signal) init.signal = signal;
-      return await this.fetchImpl(url, init);
-    } catch (err) {
-      if (options.signal?.aborted) throw err; // caller aborted: never retry, rethrow as-is
-      if (timeoutController.signal.aborted) {
-        throw new NetworkError(`Request timed out after ${this.config.timeout} ms`, { cause: err });
+      let response: Response;
+      try {
+        response = await this.fetchImpl(url, init);
+      } catch (err) {
+        throw this.transportError(err, options, timeoutController, true);
       }
-      if (err instanceof DeapiError) throw err;
-      const code = errorCode(err);
-      const message = err instanceof Error ? err.message : String(err);
-      throw new NetworkError(code ? `${message} (${code})` : message, {
-        cause: err,
-        neverSent: code !== undefined && NEVER_SENT_CODES.has(code),
-      });
+      await this.raiseForStatus(response);
+      let text: string;
+      try {
+        text = await response.text();
+      } catch (err) {
+        throw this.transportError(err, options, timeoutController, false);
+      }
+      return this.parseBody(text, response.status);
     } finally {
       if (timer !== undefined) clearTimeout(timer);
     }
+  }
+
+  /** Map a fetch / body-read failure to {@link NetworkError}; a caller abort is returned as-is. */
+  private transportError(
+    err: unknown,
+    options: RequestOptions,
+    timeoutController: AbortController,
+    beforeResponse: boolean,
+  ): unknown {
+    if (options.signal?.aborted) return err; // caller aborted: never retry, rethrow as-is
+    if (timeoutController.signal.aborted) {
+      return new NetworkError(`Request timed out after ${this.config.timeout} ms`, { cause: err });
+    }
+    if (err instanceof DeapiError) return err;
+    const code = errorCode(err);
+    const message = err instanceof Error ? err.message : String(err);
+    return new NetworkError(code ? `${message} (${code})` : message, {
+      cause: err,
+      neverSent: beforeResponse && code !== undefined && NEVER_SENT_CODES.has(code),
+    });
   }
 
   /** Map an HTTP error response to a typed error. Resolves for 2xx. */
@@ -330,15 +382,15 @@ export class HttpClient {
 
   /** Parse a 2xx body: JSON, or `{}` when empty (e.g. 204). */
   async parseSuccess(response: Response): Promise<unknown> {
-    const text = await response.text();
+    return this.parseBody(await response.text(), response.status);
+  }
+
+  private parseBody(text: string, status: number): unknown {
     if (!text) return {};
     try {
       return JSON.parse(text);
     } catch (err) {
-      throw new DeapiError(`Invalid JSON in response (HTTP ${response.status})`, {
-        statusCode: response.status,
-        cause: err,
-      });
+      throw new DeapiError(`Invalid JSON in response (HTTP ${status})`, { statusCode: status, cause: err });
     }
   }
 

@@ -13,7 +13,7 @@ import { Prompts } from './resources/prompts.js';
 import { Transcription } from './resources/transcription.js';
 import { Video } from './resources/video.js';
 import { parseBalance, type Balance } from './types/common.js';
-import { unwrapData } from './utils.js';
+import { asyncDisposeSymbol, unwrapData } from './utils.js';
 
 /**
  * DeAPI client.
@@ -92,7 +92,7 @@ export class DeapiClient {
   }
 
   /** `await using client = new DeapiClient()` support (TS 5.2+ / Node with explicit resource management). */
-  async [Symbol.asyncDispose](): Promise<void> {
+  async [asyncDisposeSymbol](): Promise<void> {
     await this.close();
   }
 }
