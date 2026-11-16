@@ -3,6 +3,8 @@ export interface DeapiErrorOptions {
   body?: Record<string, unknown> | undefined;
   /** Machine-readable error code sent by the API (e.g. `invalid_key`). */
   code?: string | undefined;
+  /** Response headers of the failed HTTP request (e.g. `X-Request-Id`, rate-limit headers). */
+  headers?: Headers | undefined;
   cause?: unknown;
 }
 
@@ -12,12 +14,15 @@ export class DeapiError extends Error {
   readonly body: Record<string, unknown> | undefined;
   /** Machine-readable error code from the API (`code` field), or `undefined`. */
   readonly code: string | undefined;
+  /** Response headers of the failed HTTP request, when the error came from one. */
+  readonly headers: Headers | undefined;
 
   constructor(message: string, options: DeapiErrorOptions = {}) {
     super(message, options.cause !== undefined ? { cause: options.cause } : undefined);
     this.name = new.target.name;
     this.statusCode = options.statusCode;
     this.body = options.body;
+    this.headers = options.headers;
     let code = options.code;
     if (code === undefined && options.body && typeof options.body.code === 'string') {
       code = options.body.code;

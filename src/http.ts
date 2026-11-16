@@ -1,4 +1,4 @@
-import type { ClientConfig, FetchLike, Logger } from './config.js';
+import type { ClientConfig, FetchLike, Logger, ResponseHook } from './config.js';
 import { ENDPOINTS, type Operation } from './constants.js';
 import {
   AccountSuspendedError,
@@ -19,9 +19,9 @@ import {
   ValidationError,
 } from './errors.js';
 import { normalizeFile, type BinaryData, type FileInput, type NormalizedFile } from './files.js';
-import { anySignal, isPlainObject, sleep as defaultSleep, toNumber } from './utils.js';
+import { combineSignals, isPlainObject, sleep as defaultSleep, toNumber } from './utils.js';
 
-/** A multipart form field value. Arrays are sent as repeated fields (e.g. `images[]`). */
+/** A form field value. Arrays are sent as repeated fields (e.g. `images[]`); booleans as `1` / `0`. */
 export type FormValue = string | number | boolean | null | undefined | Array<string | number | boolean>;
 
 /**
@@ -40,19 +40,79 @@ export type RequestFiles = Record<string, FilePart> | ReadonlyArray<readonly [st
 
 export type QueryValue = string | number | boolean | null | undefined | Array<string | number | boolean>;
 
-export interface RequestOptions {
+/**
+ * Minimum upload speed assumed when a multipart request's deadline is extended for its body:
+ * the timeout grows by one second per this many bytes uploaded (see {@link RequestCallOptions.timeout}).
+ */
+export const UPLOAD_MIN_BYTES_PER_SEC = 100_000;
+
+/** Per-call options, accepted as the optional last argument of every resource method. */
+export interface RequestCallOptions {
+  /**
+   * Timeout for this call in **milliseconds** (overrides the client's `timeout`; `0` disables it).
+   * It is a total deadline per attempt (sending, waiting, reading the response), extended for
+   * multipart uploads by one second per {@link UPLOAD_MIN_BYTES_PER_SEC} bytes.
+   */
+  timeout?: number | undefined;
+  /** Abort the call (the request and any pending retry sleep). */
+  signal?: AbortSignal | undefined;
+}
+
+export interface RequestOptions extends RequestCallOptions {
+  /**
+   * A ready-made body (`FormData`, `URLSearchParams`, `Blob`, string, ...) sent unchanged.
+   * Exclusive with `json` / `data` / `files`. The Content-Type is left to fetch unless you set one
+   * in `headers`. Use a re-readable body (not a one-shot stream) if the request may be retried.
+   */
+  body?: BodyInit;
   /** JSON body. */
   json?: unknown;
-  /** Multipart form fields (sent as multipart/form-data, together with `files`). */
+  /**
+   * Form fields. Sent as `application/x-www-form-urlencoded` on their own, or as
+   * `multipart/form-data` together with `files`.
+   */
   data?: Record<string, FormValue>;
-  /** Multipart files. */
+  /** Multipart files. Passing `files` (even an empty list) makes the body multipart. */
   files?: RequestFiles;
   /** Query string parameters (`undefined` / `null` values are skipped). */
   params?: Record<string, QueryValue>;
-  /** Abort the request (and any pending retry sleep). */
-  signal?: AbortSignal;
   /** Extra headers for this request. */
   headers?: Record<string, string>;
+}
+
+function formString(value: string | number | boolean): string {
+  return typeof value === 'boolean' ? (value ? '1' : '0') : String(value);
+}
+
+/** The `[key, value]` pairs of form fields: unset values skipped, arrays repeated. */
+function formEntries(data: Record<string, FormValue> | undefined): Array<[string, string]> {
+  const out: Array<[string, string]> = [];
+  for (const [key, value] of Object.entries(data ?? {})) {
+    if (value === undefined || value === null) continue;
+    if (Array.isArray(value)) {
+      for (const v of value) out.push([key, formString(v)]);
+    } else {
+      out.push([key, formString(value)]);
+    }
+  }
+  return out;
+}
+
+const utf8 = new TextEncoder();
+
+/** Bytes to upload for a ready-made body, for the upload-aware deadline (0 when unknown/small). */
+function bodySize(body: BodyInit): number {
+  if (body instanceof Blob) return body.size;
+  if (body instanceof ArrayBuffer) return body.byteLength;
+  if (ArrayBuffer.isView(body)) return body.byteLength;
+  if (body instanceof FormData) {
+    let size = 0;
+    body.forEach((value) => {
+      size += typeof value === 'string' ? utf8.encode(value).byteLength : value.size;
+    });
+    return size;
+  }
+  return 0;
 }
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -130,10 +190,16 @@ export class HttpClient {
   sleep: (ms: number, signal?: AbortSignal) => Promise<void> = defaultSleep;
   /** Per-client cache slot used by the model-card defaults. @internal */
   cardCache: unknown = undefined;
+  /** Called after every HTTP attempt that got a response (see `ClientOptions.onResponse`). */
+  readonly onResponse: ResponseHook | undefined;
 
-  constructor(config: ClientConfig, options: { fetch?: FetchLike | undefined; logger?: Logger | undefined } = {}) {
+  constructor(
+    config: ClientConfig,
+    options: { fetch?: FetchLike | undefined; logger?: Logger | undefined; onResponse?: ResponseHook | undefined } = {},
+  ) {
     this.config = config;
     this.logger = options.logger ?? console;
+    this.onResponse = options.onResponse;
     const f = options.fetch ?? (globalThis.fetch as FetchLike | undefined);
     if (typeof f !== 'function') {
       throw new Error('No fetch implementation found. Use Node.js >= 18 or pass `fetch` in the client options.');
@@ -163,22 +229,22 @@ export class HttpClient {
   }
 
   /** `GET` (retried on 429, 5xx and network errors). `url` is absolute or relative to the API prefix. */
-  get<T = any>(url: string, options: Pick<RequestOptions, 'params' | 'signal' | 'headers'> = {}): Promise<T> {
+  get<T = any>(url: string, options: Pick<RequestOptions, 'params' | 'signal' | 'headers' | 'timeout'> = {}): Promise<T> {
     return this.request<T>('GET', url, options);
   }
 
-  /** `POST` with a JSON body (`json`) or a multipart body (`data` / `files`). */
+  /** `POST` with a JSON body (`json`), a form (`data`) or a multipart body (`data` + `files`). */
   post<T = any>(url: string, options: Omit<RequestOptions, 'params'> & { params?: RequestOptions['params'] } = {}): Promise<T> {
     return this.request<T>('POST', url, options);
   }
 
   /** `PATCH` with a JSON body. */
-  patch<T = any>(url: string, options: Pick<RequestOptions, 'json' | 'signal' | 'headers'> = {}): Promise<T> {
+  patch<T = any>(url: string, options: Pick<RequestOptions, 'json' | 'signal' | 'headers' | 'timeout'> = {}): Promise<T> {
     return this.request<T>('PATCH', url, options);
   }
 
   /** `DELETE`. An empty response body resolves to `{}`. */
-  delete<T = any>(url: string, options: Pick<RequestOptions, 'signal' | 'headers' | 'params'> = {}): Promise<T> {
+  delete<T = any>(url: string, options: Pick<RequestOptions, 'signal' | 'headers' | 'params' | 'timeout'> = {}): Promise<T> {
     return this.request<T>('DELETE', url, options);
   }
 
@@ -189,16 +255,32 @@ export class HttpClient {
    * (`keys/5`). GET/HEAD/OPTIONS are retried on 429, 5xx and network errors. Other methods are
    * retried only when the request provably did not reach processing: 429, or a connection that was
    * never established. Retrying anything else could resubmit (and double-charge) an accepted job.
-   * The timeout covers each attempt from sending until the response body has been read.
+   * The timeout (client `timeout`, or `options.timeout`) is a total deadline per attempt, from
+   * sending until the response body has been read; for a multipart body it is extended by one
+   * second per {@link UPLOAD_MIN_BYTES_PER_SEC} bytes so a slow upload of an accepted job does not
+   * time out (and get resubmitted).
    */
   async request<T = any>(method: string, url: string, options: RequestOptions = {}): Promise<T> {
+    return (await this.requestWithResponse<T>(method, url, options)).data;
+  }
+
+  /**
+   * Like {@link request} (same retries and error mapping), but also returns the final successful
+   * `Response` (status, headers; its body is already consumed into `data`).
+   */
+  async requestWithResponse<T = any>(
+    method: string,
+    url: string,
+    options: RequestOptions = {},
+  ): Promise<{ data: T; response: Response }> {
     const upper = method.toUpperCase();
     const fullUrl = this.buildUrl(url, options.params);
     let lastError: Error | undefined;
 
     for (let attempt = 0; attempt <= this.config.maxRetries; attempt++) {
       try {
-        return (await this.attempt(upper, fullUrl, options)) as T;
+        const { data, response } = await this.attempt(upper, fullUrl, options, attempt);
+        return { data: data as T, response };
       } catch (err) {
         if (!(err instanceof RateLimitError || err instanceof ServerError || err instanceof NetworkError)) {
           throw err;
@@ -227,21 +309,33 @@ export class HttpClient {
     return u.toString();
   }
 
-  private buildBody(options: RequestOptions): { body?: BodyInit; contentType?: string } {
+  private buildBody(options: RequestOptions): { body?: BodyInit; contentType?: string; uploadBytes: number } {
+    if (options.body !== undefined && options.body !== null) {
+      if (options.json !== undefined || options.data !== undefined || options.files !== undefined) {
+        throw new DeapiError('Pass only one of body, json or data/files');
+      }
+      return { body: options.body, uploadBytes: bodySize(options.body) };
+    }
     if (options.files !== undefined || options.data !== undefined) {
       if (options.json !== undefined) {
         throw new DeapiError('Pass either json or data/files, not both');
       }
-      const form = new FormData();
-      for (const [key, value] of Object.entries(options.data ?? {})) {
-        if (value === undefined || value === null) continue;
-        if (Array.isArray(value)) {
-          for (const v of value) form.append(key, String(v));
-        } else {
-          form.append(key, typeof value === 'boolean' ? (value ? '1' : '0') : String(value));
-        }
+      const fields = formEntries(options.data);
+      if (options.files === undefined) {
+        // Form fields alone are urlencoded, like httpx does.
+        return {
+          body: new URLSearchParams(fields),
+          contentType: 'application/x-www-form-urlencoded',
+          uploadBytes: 0,
+        };
       }
-      const files = options.files ?? [];
+      const form = new FormData();
+      let uploadBytes = 0;
+      for (const [key, value] of fields) {
+        form.append(key, value);
+        uploadBytes += utf8.encode(value).byteLength;
+      }
+      const files = options.files;
       const pairs: ReadonlyArray<readonly [string, FilePart]> = Array.isArray(files)
         ? (files as ReadonlyArray<readonly [string, FilePart]>)
         : Object.entries(files as Record<string, FilePart>);
@@ -249,47 +343,78 @@ export class HttpClient {
         const nf = normalizeFilePart(part, field);
         const blob = nf.blob.type === nf.contentType ? nf.blob : new Blob([nf.blob], { type: nf.contentType });
         form.append(field, blob, nf.filename);
+        uploadBytes += blob.size;
       }
-      return { body: form };
+      return { body: form, uploadBytes };
     }
     if (options.json !== undefined) {
-      return { body: JSON.stringify(options.json), contentType: 'application/json' };
+      return { body: JSON.stringify(options.json), contentType: 'application/json', uploadBytes: 0 };
     }
-    return {};
+    return { uploadBytes: 0 };
   }
 
-  /** One attempt: send, map the status, read and parse the body, all under the client timeout. */
-  private async attempt(method: string, url: string, options: RequestOptions): Promise<unknown> {
-    const { body, contentType } = this.buildBody(options);
+  /**
+   * The deadline of one attempt in ms (`0` = none): the call's or the client's timeout, plus one
+   * second per {@link UPLOAD_MIN_BYTES_PER_SEC} bytes of a multipart upload.
+   */
+  timeoutFor(options: Pick<RequestOptions, 'timeout'>, uploadBytes = 0): number {
+    const base = options.timeout ?? this.config.timeout;
+    if (!Number.isFinite(base) || base < 0) {
+      throw new Error(`timeout must be a non-negative finite number (got ${base})`);
+    }
+    if (base === 0) return 0;
+    return base + Math.ceil(uploadBytes / UPLOAD_MIN_BYTES_PER_SEC) * 1000;
+  }
+
+  /** One attempt: send, map the status, read and parse the body, all under the timeout. */
+  private async attempt(
+    method: string,
+    url: string,
+    options: RequestOptions,
+    attempt: number,
+  ): Promise<{ data: unknown; response: Response }> {
+    const { body, contentType, uploadBytes } = this.buildBody(options);
     const headers: Record<string, string> = { ...this.defaultHeaders(), ...(options.headers ?? {}) };
     if (contentType) headers['Content-Type'] = contentType;
 
+    const timeout = this.timeoutFor(options, uploadBytes);
     const timeoutController = new AbortController();
-    const timer =
-      this.config.timeout > 0
-        ? setTimeout(() => timeoutController.abort(new Error('timeout')), this.config.timeout)
-        : undefined;
-    const signal = anySignal([timeoutController.signal, options.signal]);
+    const timer = timeout > 0 ? setTimeout(() => timeoutController.abort(new Error('timeout')), timeout) : undefined;
+    const combined = combineSignals([timeoutController.signal, options.signal]);
+    const fail = (err: unknown, beforeResponse: boolean): unknown =>
+      this.transportError(err, options, timeoutController, timeout, beforeResponse);
     try {
       const init: RequestInit = { method, headers };
       if (body !== undefined) init.body = body;
-      if (signal) init.signal = signal;
+      if (combined.signal) init.signal = combined.signal;
       let response: Response;
       try {
         response = await this.fetchImpl(url, init);
       } catch (err) {
-        throw this.transportError(err, options, timeoutController, true);
+        throw fail(err, true);
       }
+      this.notifyResponse(method, url, response, attempt);
       await this.raiseForStatus(response);
       let text: string;
       try {
         text = await response.text();
       } catch (err) {
-        throw this.transportError(err, options, timeoutController, false);
+        throw fail(err, false);
       }
-      return this.parseBody(text, response.status);
+      return { data: this.parseBody(text, response.status), response };
     } finally {
       if (timer !== undefined) clearTimeout(timer);
+      combined.dispose();
+    }
+  }
+
+  /** Call the `onResponse` hook (never with request headers); a throwing hook is logged, not fatal. */
+  private notifyResponse(method: string, url: string, response: Response, attempt: number): void {
+    if (!this.onResponse) return;
+    try {
+      this.onResponse({ method, url, status: response.status, headers: response.headers, attempt });
+    } catch (err) {
+      this.logger.warn(`[deapi] onResponse hook threw: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -298,11 +423,12 @@ export class HttpClient {
     err: unknown,
     options: RequestOptions,
     timeoutController: AbortController,
+    timeout: number,
     beforeResponse: boolean,
   ): unknown {
     if (options.signal?.aborted) return err; // caller aborted: never retry, rethrow as-is
     if (timeoutController.signal.aborted) {
-      return new NetworkError(`Request timed out after ${this.config.timeout} ms`, { cause: err });
+      return new NetworkError(`Request timed out after ${timeout} ms`, { cause: err });
     }
     if (err instanceof DeapiError) return err;
     const code = errorCode(err);
@@ -337,7 +463,7 @@ export class HttpClient {
     const msg = message as string;
 
     const code = typeof body.code === 'string' && body.code ? body.code : undefined;
-    const base = { statusCode: status, body, code };
+    const base = { statusCode: status, body, code, headers: response.headers };
 
     if (status === 401) throw new AuthenticationError(msg, base);
     if (status === 402) {

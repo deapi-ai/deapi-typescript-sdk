@@ -1,6 +1,6 @@
 import { downloadText } from '../download.js';
 import { normalizeFile, type FileInput } from '../files.js';
-import type { FormValue, HttpClient, RequestOptions } from '../http.js';
+import type { FormValue, HttpClient, RequestCallOptions, RequestOptions } from '../http.js';
 import { dropNone, formBool, webhookFields } from '../payload.js';
 import { jobFromResponse, type Job } from '../polling.js';
 import { parseTranscript, type Transcript } from '../transcript.js';
@@ -34,7 +34,7 @@ export interface TranscriptionPriceParams {
 }
 
 /** Options of {@link Transcription.getTranscript}. */
-export interface GetTranscriptOptions {
+export interface GetTranscriptOptions extends RequestCallOptions {
   /**
    * The model card's `info.limits.output_format` (`"json"`); `"text"` forces plain text.
    * Auto-detected when omitted.
@@ -171,9 +171,9 @@ export class Transcription {
    *   have any (a file upload returns null and is never charged for the flag).
    * - `webhook_secret`: 32–255 char key to sign webhooks with; requires `webhook_url`.
    */
-  async create(params: TranscriptionParams): Promise<Job> {
-    const options = buildCreate(params);
-    const resp = await this.http.post(this.http.resolveEndpoint('transcribe'), options);
+  async create(params: TranscriptionParams, options: RequestCallOptions = {}): Promise<Job> {
+    const body = buildCreate(params);
+    const resp = await this.http.post(this.http.resolveEndpoint('transcribe'), { ...body, ...options });
     return jobFromResponse(this.http, resp);
   }
 
@@ -184,9 +184,9 @@ export class Transcription {
    * `create()`: a quote that omits them comes in under the real charge. `platform` (e.g. `tiktok`)
    * matters only when quoting from `duration_seconds`.
    */
-  async createPrice(params: TranscriptionPriceParams): Promise<PriceResult> {
-    const options = buildPrice(params);
-    const resp = await this.http.post(this.http.resolveEndpoint('transcribe_price'), options);
+  async createPrice(params: TranscriptionPriceParams, options: RequestCallOptions = {}): Promise<PriceResult> {
+    const body = buildPrice(params);
+    const resp = await this.http.post(this.http.resolveEndpoint('transcribe_price'), { ...body, ...options });
     return parsePriceResult(unwrapData(resp));
   }
 
@@ -201,7 +201,7 @@ export class Transcription {
    */
   async getTranscript(result: JobResult, options: GetTranscriptOptions = {}): Promise<Transcript> {
     const [inline, url] = pickResultSource(result, options.altFormat);
-    const raw = inline ?? (await downloadText(this.http, url as string));
+    const raw = inline ?? (await downloadText(this.http, url as string, options));
     return parseTranscript(raw, { outputFormat: formatHint(options.outputFormat, options.altFormat) });
   }
 }

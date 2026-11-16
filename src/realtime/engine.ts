@@ -66,7 +66,9 @@ export function resolveWebSocket(injected: WebSocketConstructor | undefined): We
   );
 }
 
-function isNode(): boolean {
+/** Real Node.js only: Deno and Bun also expose `process.versions.node` but not undici's WebSocketInit. */
+export function isNode(): boolean {
+  if ('Deno' in globalThis || 'Bun' in globalThis) return false;
   const proc = (globalThis as { process?: { versions?: { node?: string } } }).process;
   return typeof proc?.versions?.node === 'string';
 }

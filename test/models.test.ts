@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { InferenceType, parseModelInfo, parseModelsResponse } from '../src/index.js';
+import { MAX_PAGES } from '../src/cards.js';
 import { MAX_PAGE_SIZE } from '../src/resources/models.js';
 import { MockFetch, TEST_BASE_URL, captureLogger, makeClient, type MockResponse } from './helpers.js';
 
@@ -218,5 +219,18 @@ describe('model types', () => {
     expect(InferenceType.VIDEO2DESC).toBe('video2desc');
     expect(InferenceType.VIDEO_FILE2DESC).toBe('video_file2desc');
     expect(InferenceType.AUDIO2VIDEO).toBe('audio2video');
+  });
+});
+
+describe('models.listAll page cap', () => {
+  it('stops after MAX_PAGES even if the server keeps reporting more pages', async () => {
+    let n = 0;
+    const mock = new MockFetch().on('GET', 'models', () => {
+      n += 1;
+      return page([`m${n}`], n, 10_000); // wrong last_page: would loop for 10 000 pages
+    });
+    const models = await makeClient(mock).models.listAll();
+    expect(mock.calls).toHaveLength(MAX_PAGES);
+    expect(models).toHaveLength(MAX_PAGES);
   });
 });

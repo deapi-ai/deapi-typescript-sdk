@@ -1,4 +1,4 @@
-import type { HttpClient } from '../http.js';
+import type { HttpClient, RequestCallOptions } from '../http.js';
 import { parseUsageReport, type UsageReport } from '../types/account.js';
 import {
   parseApiKey,
@@ -81,8 +81,8 @@ export class KeysResource {
   }
 
   /** The key sending the request (`GET /key`). Works with any key role. */
-  async current(): Promise<ApiKey> {
-    return parseApiKey(unwrapData(await this.http.get(this.http.resolveEndpoint('key'))));
+  async current(options: RequestCallOptions = {}): Promise<ApiKey> {
+    return parseApiKey(unwrapData(await this.http.get(this.http.resolveEndpoint('key'), options)));
   }
 
   /**
@@ -90,8 +90,8 @@ export class KeysResource {
    *
    * `group_by` is one of `day`, `hour`, `type`, `model`.
    */
-  async currentUsage(params: UsageParams = {}): Promise<UsageReport> {
-    const resp = await this.http.get(this.http.resolveEndpoint('key_usage'), { params: usageParams(params) });
+  async currentUsage(params: UsageParams = {}, options: RequestCallOptions = {}): Promise<UsageReport> {
+    const resp = await this.http.get(this.http.resolveEndpoint('key_usage'), { params: usageParams(params), ...options });
     return parseUsageReport(unwrapData(resp));
   }
 
@@ -100,19 +100,19 @@ export class KeysResource {
    *
    * `limit` is the page size (default 50, max 100; `per_page` is an alias, `limit` wins).
    */
-  async list(params: PageParams = {}): Promise<ApiKeysPage> {
-    const resp = await this.http.get(this.http.resolveEndpoint('keys'), { params: pageParams(params) });
+  async list(params: PageParams = {}, options: RequestCallOptions = {}): Promise<ApiKeysPage> {
+    const resp = await this.http.get(this.http.resolveEndpoint('keys'), { params: pageParams(params), ...options });
     return parseApiKeysPage(resp);
   }
 
   /** One key by id (`GET /keys/{id}`). ADMIN key only. */
-  async get(keyId: number | string): Promise<ApiKey> {
-    return parseApiKey(unwrapData(await this.http.get(this.keyUrl(keyId))));
+  async get(keyId: number | string, options: RequestCallOptions = {}): Promise<ApiKey> {
+    return parseApiKey(unwrapData(await this.http.get(this.keyUrl(keyId), options)));
   }
 
   /** Usage of any key of the account (`GET /keys/{id}/usage`). ADMIN key only. */
-  async usage(keyId: number | string, params: UsageParams = {}): Promise<UsageReport> {
-    const resp = await this.http.get(`${this.keyUrl(keyId)}/usage`, { params: usageParams(params) });
+  async usage(keyId: number | string, params: UsageParams = {}, options: RequestCallOptions = {}): Promise<UsageReport> {
+    const resp = await this.http.get(`${this.keyUrl(keyId)}/usage`, { params: usageParams(params), ...options });
     return parseUsageReport(unwrapData(resp));
   }
 
@@ -124,8 +124,8 @@ export class KeysResource {
    * (default); the created key's `role` is always `api`.
    * The returned `secret` is shown ONCE; store it immediately.
    */
-  async create(params: KeyCreateParams): Promise<ApiKeyCreated> {
-    const resp = await this.http.post(this.http.resolveEndpoint('keys'), { json: createBody(params) });
+  async create(params: KeyCreateParams, options: RequestCallOptions = {}): Promise<ApiKeyCreated> {
+    const resp = await this.http.post(this.http.resolveEndpoint('keys'), { json: createBody(params), ...options });
     return parseApiKeyCreated(unwrapData(resp));
   }
 
@@ -136,13 +136,13 @@ export class KeysResource {
    * with `active: false` and re-enable it with `active: true` (the key's `status` then reads
    * `revoked` / `active`).
    */
-  async update(keyId: number | string, params: KeyUpdateParams): Promise<ApiKey> {
-    const resp = await this.http.patch(this.keyUrl(keyId), { json: updateBody(params) });
+  async update(keyId: number | string, params: KeyUpdateParams, options: RequestCallOptions = {}): Promise<ApiKey> {
+    const resp = await this.http.patch(this.keyUrl(keyId), { json: updateBody(params), ...options });
     return parseApiKey(unwrapData(resp));
   }
 
   /** Permanently delete an API-role key (`DELETE /keys/{id}`). ADMIN key only. */
-  async delete(keyId: number | string): Promise<void> {
-    await this.http.delete(this.keyUrl(keyId));
+  async delete(keyId: number | string, options: RequestCallOptions = {}): Promise<void> {
+    await this.http.delete(this.keyUrl(keyId), options);
   }
 }

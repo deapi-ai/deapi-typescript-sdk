@@ -158,6 +158,8 @@ export class Realtime {
   readonly engine: Engine;
   /** @internal After the socket reports done/error, re-check over HTTP this often (ms). Tunable in tests. */
   confirmInterval = CONFIRM_INTERVAL;
+  /** @internal Called once by the first {@link close} (the owning client forgets the session). */
+  onClose: (() => void) | undefined = undefined;
 
   /**
    * Prefer {@link DeapiClient.realtime}. Throws when no client ID is available (argument or
@@ -215,6 +217,9 @@ export class Realtime {
 
   /** Close the connection. Pending {@link wait} calls and {@link events} iterators stop. Idempotent. */
   async close(): Promise<void> {
+    const onClose = this.onClose;
+    this.onClose = undefined;
+    onClose?.();
     await this.engine.close();
   }
 

@@ -23,22 +23,62 @@ export function abortError(message = 'The operation was aborted'): Error {
   return err;
 }
 
-/** `AbortSignal.any` polyfill (Node < 20.3). Returns `undefined` when no signal is given. */
-export function anySignal(signals: Array<AbortSignal | undefined>): AbortSignal | undefined {
-  const list = signals.filter((s): s is AbortSignal => s !== undefined);
-  if (list.length === 0) return undefined;
-  if (list.length === 1) return list[0];
-  const anyFn = (AbortSignal as unknown as { any?: (s: AbortSignal[]) => AbortSignal }).any;
-  if (typeof anyFn === 'function') return anyFn.call(AbortSignal, list);
+/** A combined abort signal plus a `dispose()` that detaches it from its sources. */
+export interface CombinedSignal {
+  signal: AbortSignal | undefined;
+  /** Remove the listeners added to the source signals (idempotent). Call when the operation ends. */
+  dispose: () => void;
+}
+
+const noop = (): void => {};
+
+/**
+ * `AbortSignal.any` fallback for runtimes without it (Node < 20.3). The listeners it adds to the
+ * source signals are removed as soon as the combined signal aborts or `dispose()` is called, so a
+ * long-lived caller signal reused across many requests does not accumulate listeners.
+ * @internal
+ */
+export function anySignalPolyfill(list: AbortSignal[]): CombinedSignal & { signal: AbortSignal } {
   const controller = new AbortController();
+  const listeners: Array<[AbortSignal, () => void]> = [];
+  const dispose = (): void => {
+    for (const [s, fn] of listeners.splice(0)) s.removeEventListener('abort', fn);
+  };
   for (const s of list) {
     if (s.aborted) {
+      dispose();
       controller.abort(s.reason);
-      break;
+      return { signal: controller.signal, dispose: noop };
     }
-    s.addEventListener('abort', () => controller.abort(s.reason), { once: true });
+    const fn = (): void => {
+      dispose();
+      controller.abort(s.reason);
+    };
+    listeners.push([s, fn]);
+    s.addEventListener('abort', fn, { once: true });
   }
-  return controller.signal;
+  return { signal: controller.signal, dispose };
+}
+
+/**
+ * Combine signals into one that aborts when any of them does (`AbortSignal.any`, or a polyfill).
+ * Always call `dispose()` when the operation is over.
+ */
+export function combineSignals(signals: Array<AbortSignal | undefined>): CombinedSignal {
+  const list = signals.filter((s): s is AbortSignal => s !== undefined);
+  if (list.length === 0) return { signal: undefined, dispose: noop };
+  if (list.length === 1) return { signal: list[0], dispose: noop };
+  const anyFn = (AbortSignal as unknown as { any?: (s: AbortSignal[]) => AbortSignal }).any;
+  if (typeof anyFn === 'function') return { signal: anyFn.call(AbortSignal, list), dispose: noop };
+  return anySignalPolyfill(list);
+}
+
+/**
+ * `AbortSignal.any` with a fallback. Returns `undefined` when no signal is given.
+ * Prefer {@link combineSignals}, whose `dispose()` detaches the fallback's listeners.
+ */
+export function anySignal(signals: Array<AbortSignal | undefined>): AbortSignal | undefined {
+  return combineSignals(signals).signal;
 }
 
 export function isPlainObject(value: unknown): value is Record<string, unknown> {

@@ -1,6 +1,6 @@
 import { IMAGE_KEYS, fillPayload } from '../cards.js';
 import { normalizeFile, normalizeFiles, type FileInput, type NormalizedFile } from '../files.js';
-import type { FormValue, HttpClient } from '../http.js';
+import type { FormValue, HttpClient, RequestCallOptions } from '../http.js';
 import { dropNone, formBool, webhookFields, type WebhookParams } from '../payload.js';
 import { jobFromResponse, type Job } from '../polling.js';
 import { parsePriceResult, type PriceResult } from '../types/common.js';
@@ -211,10 +211,10 @@ export class Images {
    * tier such as `"low"` / `"medium"` / `"high"`. `enhance_prompt: true` boosts the prompt inside
    * the job (the boost fee is billed on the job).
    */
-  async generate(params: ImageGenerateParams): Promise<Job> {
+  async generate(params: ImageGenerateParams, options: RequestCallOptions = {}): Promise<Job> {
     const url = this.http.resolveEndpoint('txt2img');
-    const payload = await fillPayload(this.http, buildTxt2ImgPayload(params), IMAGE_KEYS, { seed: true });
-    const resp = await this.http.post(url, { json: payload });
+    const payload = await fillPayload(this.http, buildTxt2ImgPayload(params), IMAGE_KEYS, { seed: true, signal: options.signal });
+    const resp = await this.http.post(url, { json: payload, ...options });
     return jobFromResponse(this.http, resp);
   }
 
@@ -225,7 +225,7 @@ export class Images {
    * request per client, cached; disable with `fillModelDefaults: false`); `seed` defaults to -1
    * (random).
    */
-  async generatePrice(params: ImageGeneratePriceParams): Promise<PriceResult> {
+  async generatePrice(params: ImageGeneratePriceParams, options: RequestCallOptions = {}): Promise<PriceResult> {
     const url = this.http.resolveEndpoint('txt2img_price');
     const payload = await fillPayload(
       this.http,
@@ -244,7 +244,7 @@ export class Images {
       IMAGE_KEYS,
       { seed: true },
     );
-    const resp = await this.http.post(url, { json: payload });
+    const resp = await this.http.post(url, { json: payload, ...options });
     return parsePriceResult(unwrapData(resp));
   }
 
@@ -258,11 +258,11 @@ export class Images {
    * request per client, cached; disable with `fillModelDefaults: false`); `seed` defaults to -1
    * (random).
    */
-  async transform(params: ImageTransformParams): Promise<Job> {
+  async transform(params: ImageTransformParams, options: RequestCallOptions = {}): Promise<Job> {
     const url = this.http.resolveEndpoint('img2img');
     const { data, files } = buildImg2ImgMultipart(params);
-    await fillPayload(this.http, data, IMAGE_KEYS, { seed: true, form: true });
-    const resp = await this.http.post(url, { data, files });
+    await fillPayload(this.http, data, IMAGE_KEYS, { seed: true, form: true, signal: options.signal });
+    const resp = await this.http.post(url, { data, files, ...options });
     return jobFromResponse(this.http, resp);
   }
 
@@ -276,7 +276,7 @@ export class Images {
    * request per client, cached; disable with `fillModelDefaults: false`); `seed` defaults to -1
    * (random).
    */
-  async transformPrice(params: ImageTransformPriceParams): Promise<PriceResult> {
+  async transformPrice(params: ImageTransformPriceParams, options: RequestCallOptions = {}): Promise<PriceResult> {
     const url = this.http.resolveEndpoint('img2img_price');
     const req = buildImg2ImgPriceRequest({
       prompt: params.prompt,
@@ -293,43 +293,43 @@ export class Images {
       quality: params.quality,
     });
     if ('json' in req) {
-      await fillPayload(this.http, req.json, IMAGE_KEYS, { seed: true, form: false });
+      await fillPayload(this.http, req.json, IMAGE_KEYS, { seed: true, form: false, signal: options.signal });
     } else {
-      await fillPayload(this.http, req.data, IMAGE_KEYS, { seed: true, form: true });
+      await fillPayload(this.http, req.data, IMAGE_KEYS, { seed: true, form: true, signal: options.signal });
     }
-    const resp = await this.http.post(url, req);
+    const resp = await this.http.post(url, { ...req, ...options });
     return parsePriceResult(unwrapData(resp));
   }
 
   /** Submit an image upscale job. */
-  async upscale(params: ImageUpscaleParams): Promise<Job> {
+  async upscale(params: ImageUpscaleParams, options: RequestCallOptions = {}): Promise<Job> {
     const url = this.http.resolveEndpoint('img_upscale');
     const data = { model: params.model, ...webhookFields(params.webhook_url, params.webhook_secret) };
     const files: Files = [['image', normalizeFile(params.image, 'image')]];
-    const resp = await this.http.post(url, { data, files });
+    const resp = await this.http.post(url, { data, files, ...options });
     return jobFromResponse(this.http, resp);
   }
 
   /** Calculate the price of an image upscale (pass the `image`, or its `width` and `height`). */
-  async upscalePrice(params: ImageUpscalePriceParams): Promise<PriceResult> {
+  async upscalePrice(params: ImageUpscalePriceParams, options: RequestCallOptions = {}): Promise<PriceResult> {
     const url = this.http.resolveEndpoint('img_upscale_price');
-    const resp = await this.http.post(url, buildSizePriceRequest(params));
+    const resp = await this.http.post(url, { ...buildSizePriceRequest(params), ...options });
     return parsePriceResult(unwrapData(resp));
   }
 
   /** Submit an image background removal job. */
-  async removeBackground(params: ImageRemoveBackgroundParams): Promise<Job> {
+  async removeBackground(params: ImageRemoveBackgroundParams, options: RequestCallOptions = {}): Promise<Job> {
     const url = this.http.resolveEndpoint('img_rmbg');
     const data = { model: params.model, ...webhookFields(params.webhook_url, params.webhook_secret) };
     const files: Files = [['image', normalizeFile(params.image, 'image')]];
-    const resp = await this.http.post(url, { data, files });
+    const resp = await this.http.post(url, { data, files, ...options });
     return jobFromResponse(this.http, resp);
   }
 
   /** Calculate the price of an image background removal (pass the `image`, or its `width` and `height`). */
-  async removeBackgroundPrice(params: ImageRemoveBackgroundPriceParams): Promise<PriceResult> {
+  async removeBackgroundPrice(params: ImageRemoveBackgroundPriceParams, options: RequestCallOptions = {}): Promise<PriceResult> {
     const url = this.http.resolveEndpoint('img_rmbg_price');
-    const resp = await this.http.post(url, buildSizePriceRequest(params));
+    const resp = await this.http.post(url, { ...buildSizePriceRequest(params), ...options });
     return parsePriceResult(unwrapData(resp));
   }
 }

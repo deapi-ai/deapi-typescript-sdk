@@ -581,7 +581,7 @@ const rt: Realtime = client.realtime(clientId?: string | number, {
   wsUrl?: string,              // falls back to DEAPI_WS_URL (default "wss://soketi.deapi.ai")
   appKey?: string,             // falls back to DEAPI_WS_APP_KEY (default: the public app key)
   connectTimeout?: number,     // ms (default 30 000)
-  WebSocket?: WebSocketConstructor, // default globalThis.WebSocket; pass the `ws` package on Node 18/20
+  WebSocket?: WebSocketConstructor, // default globalThis.WebSocket; pass the `ws` package on Node 20
 });
 ```
 

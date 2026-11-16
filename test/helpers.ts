@@ -14,6 +14,8 @@ export interface RecordedRequest {
   json: any;
   /** Multipart body, or `undefined`. */
   form: FormData | undefined;
+  /** `application/x-www-form-urlencoded` body (form fields without files), or `undefined`. */
+  urlencoded: URLSearchParams | undefined;
   signal: AbortSignal | undefined;
 }
 
@@ -69,6 +71,7 @@ export class MockFetch {
     const method = (init.method ?? 'GET').toUpperCase();
     let json: unknown;
     let form: FormData | undefined;
+    let urlencoded: URLSearchParams | undefined;
     if (typeof init.body === 'string') {
       try {
         json = JSON.parse(init.body);
@@ -77,6 +80,8 @@ export class MockFetch {
       }
     } else if (init.body instanceof FormData) {
       form = init.body;
+    } else if (init.body instanceof URLSearchParams) {
+      urlencoded = init.body;
     }
     const req: RecordedRequest = {
       method,
@@ -85,6 +90,7 @@ export class MockFetch {
       headers: new Headers(init.headers),
       json,
       form,
+      urlencoded,
       signal: init.signal ?? undefined,
     };
     this.calls.push(req);
@@ -152,15 +158,15 @@ export const priced = (price = 0.01, extra: Record<string, unknown> = {}): MockR
   json: { data: { price, ...extra } },
 });
 
-/** Read a multipart field (all values) as strings / files. */
-export function formValues(form: FormData | undefined, key: string): Array<string | File> {
-  if (!form) throw new Error('request had no multipart body');
+/** Read a form field (all values) as strings / files, from a multipart or urlencoded body. */
+export function formValues(form: FormData | URLSearchParams | undefined, key: string): Array<string | File> {
+  if (!form) throw new Error('request had no form body');
   return form.getAll(key) as Array<string | File>;
 }
 
-/** Plain object of the multipart string fields (last value wins). */
-export function formFields(form: FormData | undefined): Record<string, string> {
-  if (!form) throw new Error('request had no multipart body');
+/** Plain object of the string form fields (last value wins), from a multipart or urlencoded body. */
+export function formFields(form: FormData | URLSearchParams | undefined): Record<string, string> {
+  if (!form) throw new Error('request had no form body');
   const out: Record<string, string> = {};
   form.forEach((value, key) => {
     if (typeof value === 'string') out[key] = value;

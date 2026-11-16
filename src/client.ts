@@ -1,5 +1,5 @@
 import { resolveConfig, type ClientConfig, type ClientOptions } from './config.js';
-import { HttpClient } from './http.js';
+import { HttpClient, type RequestCallOptions } from './http.js';
 import { Jobs } from './polling.js';
 import { Realtime, type RealtimeOptions } from './realtime/index.js';
 import { AccountResource } from './resources/account.js';
@@ -51,7 +51,11 @@ export class DeapiClient {
 
   constructor(options: ClientOptions = {}) {
     this.config = resolveConfig(options);
-    this.http = new HttpClient(this.config, { fetch: options.fetch, logger: options.logger });
+    this.http = new HttpClient(this.config, {
+      fetch: options.fetch,
+      logger: options.logger,
+      onResponse: options.onResponse,
+    });
     this.images = new Images(this.http);
     this.models = new Models(this.http);
     this.audio = new Audio(this.http);
@@ -66,8 +70,8 @@ export class DeapiClient {
   }
 
   /** Current account balance (ADMIN key only). */
-  async balance(): Promise<Balance> {
-    const resp = await this.http.get(this.http.resolveEndpoint('balance'));
+  async balance(options: RequestCallOptions = {}): Promise<Balance> {
+    const resp = await this.http.get(this.http.resolveEndpoint('balance'), options);
     return parseBalance(unwrapData(resp));
   }
 
@@ -81,6 +85,8 @@ export class DeapiClient {
   realtime(clientId?: string | number, options: RealtimeOptions = {}): Realtime {
     const session = new Realtime(this.http, clientId, options);
     this.realtimeSessions.add(session);
+    // A closed session is forgotten, so a long-lived client does not keep every session alive.
+    session.onClose = () => this.realtimeSessions.delete(session);
     return session;
   }
 

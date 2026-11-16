@@ -18,6 +18,24 @@ export interface Logger {
   debug?(message: string, ...args: unknown[]): void;
 }
 
+/**
+ * What the `onResponse` hook receives after every HTTP attempt that got a response (retries
+ * included). Request headers (and so the API key) are never part of it.
+ */
+export interface ResponseInfo {
+  method: string;
+  /** Full request URL, including the query string. */
+  url: string;
+  status: number;
+  /** Response headers (e.g. `X-Request-Id`, `X-RateLimit-*`). */
+  headers: Headers;
+  /** 0 for the first attempt, 1 for the first retry, ... */
+  attempt: number;
+}
+
+/** `ClientOptions.onResponse`: observe every HTTP attempt (logging, metrics, rate-limit headers). */
+export type ResponseHook = (info: ResponseInfo) => void;
+
 /** Options accepted by {@link DeapiClient}. Every option is optional; the environment fills the rest. */
 export interface ClientOptions {
   /** API key (`sk-dp-<id>-<secret>`). Default: `DEAPI_API_KEY`. */
@@ -47,6 +65,11 @@ export interface ClientOptions {
   defaultHeaders?: Record<string, string> | undefined;
   /** Logger for warnings (e.g. a failed model-catalogue fetch). Default: `console`. */
   logger?: Logger | undefined;
+  /**
+   * Called after every HTTP attempt that got a response, retries included (not for result
+   * downloads). Never receives request headers. A throwing hook is logged and ignored.
+   */
+  onResponse?: ResponseHook | undefined;
 }
 
 /** Resolved, immutable client configuration. */
@@ -97,19 +120,48 @@ function checkNonNegative(name: string, value: number): number {
   return value;
 }
 
+/** `baseUrl` must be an absolute http(s) URL; throws a clear `Error` otherwise. */
+export function checkBaseUrl(value: string): string {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(`Invalid baseUrl ${JSON.stringify(value)}: expected an absolute URL such as ${DEFAULT_BASE_URL}`);
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error(`Invalid baseUrl ${JSON.stringify(value)}: only http:// and https:// are supported`);
+  }
+  return value;
+}
+
 /**
  * Resolve {@link ClientOptions} + environment into a {@link ClientConfig}.
  *
- * Like the Python SDK, an empty `apiKey` / `baseUrl` / `apiVersion` counts as unset and falls back
- * to the environment, then to the default. The API key is a non-enumerable property, so it does not
- * show up when the config (or the client) is logged or serialised.
+ * An omitted (`undefined`) `apiKey` falls back to `DEAPI_API_KEY`. An `apiKey` that is passed but
+ * empty, blank or `null` throws instead: on a multi-tenant server a missing per-user key must never
+ * silently become the server's own key (a deliberate difference from the Python SDK). An empty
+ * `baseUrl` / `apiVersion` counts as unset, like in Python. The API key is a non-enumerable
+ * property, so it does not show up when the config (or the client) is logged or serialised.
  */
 export function resolveConfig(options: ClientOptions = {}): ClientConfig {
-  const apiKey = (options.apiKey || readEnv('DEAPI_API_KEY') || '').trim();
-  if (!apiKey) {
-    throw new Error('API key is required. Pass apiKey or set the DEAPI_API_KEY environment variable.');
+  let apiKey: string;
+  if (options.apiKey !== undefined) {
+    apiKey = typeof options.apiKey === 'string' ? options.apiKey.trim() : '';
+    if (!apiKey) {
+      throw new Error(
+        'apiKey was passed but is empty. Pass a non-empty API key, or omit apiKey to use the ' +
+          'DEAPI_API_KEY environment variable (an empty apiKey never falls back to it).',
+      );
+    }
+  } else {
+    apiKey = (readEnv('DEAPI_API_KEY') ?? '').trim();
+    if (!apiKey) {
+      throw new Error('API key is required. Pass apiKey or set the DEAPI_API_KEY environment variable.');
+    }
   }
-  const baseUrl = (options.baseUrl || readEnv('DEAPI_BASE_URL') || DEFAULT_BASE_URL).replace(/\/+$/, '');
+  const baseUrl = checkBaseUrl(
+    (options.baseUrl || readEnv('DEAPI_BASE_URL') || DEFAULT_BASE_URL).trim().replace(/\/+$/, ''),
+  );
   const config = {
     baseUrl,
     apiPrefix: API_PREFIX,

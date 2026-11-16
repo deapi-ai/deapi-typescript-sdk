@@ -11,7 +11,7 @@ cd deapi-typescript-sdk
 npm ci
 ```
 
-Node.js 18.17 or newer. The SDK has zero runtime dependencies; please keep it that way.
+Node.js 20 or newer. The SDK has zero runtime dependencies; please keep it that way.
 
 ## Before opening a pull request
 

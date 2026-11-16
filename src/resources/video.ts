@@ -2,7 +2,7 @@ import { VIDEO_KEYS, fillPayload } from '../cards.js';
 import { downloadText } from '../download.js';
 import { DeapiError } from '../errors.js';
 import { normalizeFile, type FileInput } from '../files.js';
-import type { FilePart, FormValue, HttpClient } from '../http.js';
+import type { FilePart, FormValue, HttpClient, RequestCallOptions } from '../http.js';
 import { dropNone, formBool, webhookFields, type WebhookParams } from '../payload.js';
 import { jobFromResponse, type Job } from '../polling.js';
 import { parsePriceResult, type JobResult, type PriceResult } from '../types/common.js';
@@ -143,11 +143,11 @@ export class Video {
    * defaults to -1 (random). Other parameters left unset are not sent.
    * `enhance_prompt` rewrites the prompt server-side (needs a prompt-booster guide for the model).
    */
-  async generate(params: VideoGenerateParams): Promise<Job> {
+  async generate(params: VideoGenerateParams, options: RequestCallOptions = {}): Promise<Job> {
     const webhook = webhookFields(params.webhook_url, params.webhook_secret);
     const payload = { ...buildTxt2VideoPayload(params, true), ...webhook };
-    await fillPayload(this.http, payload, VIDEO_KEYS, { seed: true });
-    const resp = await this.http.post(this.http.resolveEndpoint('txt2video'), { json: payload });
+    await fillPayload(this.http, payload, VIDEO_KEYS, { seed: true, signal: options.signal });
+    const resp = await this.http.post(this.http.resolveEndpoint('txt2video'), { json: payload, ...options });
     return jobFromResponse(this.http, resp);
   }
 
@@ -156,10 +156,10 @@ export class Video {
    *
    * Unset `width`, `height`, `frames`, `fps` and `steps` are taken from the model's `info.defaults`.
    */
-  async generatePrice(params: VideoGeneratePriceParams): Promise<PriceResult> {
+  async generatePrice(params: VideoGeneratePriceParams, options: RequestCallOptions = {}): Promise<PriceResult> {
     const payload = buildTxt2VideoPayload(params, false);
-    await fillPayload(this.http, payload, VIDEO_KEYS);
-    const resp = await this.http.post(this.http.resolveEndpoint('txt2video_price'), { json: payload });
+    await fillPayload(this.http, payload, VIDEO_KEYS, { signal: options.signal });
+    const resp = await this.http.post(this.http.resolveEndpoint('txt2video_price'), { json: payload, ...options });
     return parsePriceResult(unwrapData(resp));
   }
 
@@ -185,11 +185,11 @@ export class Video {
    *
    * @throws Error on mixed modes, audio-only references, too many references, or no image source.
    */
-  async animate(params: VideoAnimateParams): Promise<Job> {
+  async animate(params: VideoAnimateParams, options: RequestCallOptions = {}): Promise<Job> {
     const webhook = webhookFields(params.webhook_url, params.webhook_secret);
     const { data, files } = buildImg2VideoMultipart(params, webhook);
-    await fillPayload(this.http, data, VIDEO_KEYS, { seed: true, form: true });
-    const resp = await this.http.post(this.http.resolveEndpoint('img2video'), { data, files });
+    await fillPayload(this.http, data, VIDEO_KEYS, { seed: true, form: true, signal: options.signal });
+    const resp = await this.http.post(this.http.resolveEndpoint('img2video'), { data, files, ...options });
     return jobFromResponse(this.http, resp);
   }
 
@@ -203,7 +203,7 @@ export class Video {
    *
    * Unset `width`, `height`, `frames`, `fps` and `steps` are taken from the model's `info.defaults`.
    */
-  async animatePrice(params: VideoAnimatePriceParams): Promise<PriceResult> {
+  async animatePrice(params: VideoAnimatePriceParams, options: RequestCallOptions = {}): Promise<PriceResult> {
     const payload = dropNone({
       model: params.model,
       width: params.width,
@@ -216,8 +216,8 @@ export class Video {
       ref_videos_count: params.ref_videos_count,
       ref_audios_count: params.ref_audios_count,
     });
-    await fillPayload(this.http, payload, VIDEO_KEYS);
-    const resp = await this.http.post(this.http.resolveEndpoint('img2video_price'), { json: payload });
+    await fillPayload(this.http, payload, VIDEO_KEYS, { signal: options.signal });
+    const resp = await this.http.post(this.http.resolveEndpoint('img2video_price'), { json: payload, ...options });
     return parsePriceResult(unwrapData(resp));
   }
 
@@ -227,11 +227,11 @@ export class Video {
    * Unset `width`, `height`, `frames`, `fps` and `steps` are taken from the model's `info.defaults`;
    * `seed` defaults to -1 (random). Other parameters left unset are not sent.
    */
-  async generateFromAudio(params: VideoFromAudioParams): Promise<Job> {
+  async generateFromAudio(params: VideoFromAudioParams, options: RequestCallOptions = {}): Promise<Job> {
     const webhook = webhookFields(params.webhook_url, params.webhook_secret);
     const { data, files } = buildAud2VideoMultipart(params, webhook);
-    await fillPayload(this.http, data, VIDEO_KEYS, { seed: true, form: true });
-    const resp = await this.http.post(this.http.resolveEndpoint('aud2video'), { data, files });
+    await fillPayload(this.http, data, VIDEO_KEYS, { seed: true, form: true, signal: options.signal });
+    const resp = await this.http.post(this.http.resolveEndpoint('aud2video'), { data, files, ...options });
     return jobFromResponse(this.http, resp);
   }
 
@@ -240,7 +240,7 @@ export class Video {
    *
    * Unset `width`, `height`, `frames`, `fps` and `steps` are taken from the model's `info.defaults`.
    */
-  async generateFromAudioPrice(params: VideoFromAudioPriceParams): Promise<PriceResult> {
+  async generateFromAudioPrice(params: VideoFromAudioPriceParams, options: RequestCallOptions = {}): Promise<PriceResult> {
     const payload = dropNone({
       model: params.model,
       width: params.width,
@@ -250,8 +250,8 @@ export class Video {
       guidance: params.guidance,
       steps: params.steps,
     });
-    await fillPayload(this.http, payload, VIDEO_KEYS);
-    const resp = await this.http.post(this.http.resolveEndpoint('aud2video_price'), { json: payload });
+    await fillPayload(this.http, payload, VIDEO_KEYS, { signal: options.signal });
+    const resp = await this.http.post(this.http.resolveEndpoint('aud2video_price'), { json: payload, ...options });
     return parsePriceResult(unwrapData(resp));
   }
 
@@ -271,13 +271,13 @@ export class Video {
    *
    * @throws Error when not exactly one source is given.
    */
-  async describe(params: VideoDescribeParams): Promise<Job> {
+  async describe(params: VideoDescribeParams, options: RequestCallOptions = {}): Promise<Job> {
     rejectRenamedVideoParam(params, 'describe');
     const webhook = webhookFields(params.webhook_url, params.webhook_secret);
     const { data, files } = buildDescribeForm(params, webhook);
     const resp = await this.http.post(
       this.http.resolveEndpoint('vid_description'),
-      files ? { data, files } : { data },
+      { ...(files ? { data, files } : { data }), ...options },
     );
     return jobFromResponse(this.http, resp);
   }
@@ -292,12 +292,12 @@ export class Video {
    *
    * @throws Error when not exactly one source is given, or `platform` comes without `duration_seconds`.
    */
-  async describePrice(params: VideoDescribePriceParams): Promise<PriceResult> {
+  async describePrice(params: VideoDescribePriceParams, options: RequestCallOptions = {}): Promise<PriceResult> {
     rejectRenamedVideoParam(params, 'describePrice');
     const { data, files } = buildDescribePriceForm(params);
     const resp = await this.http.post(
       this.http.resolveEndpoint('vid_description_price'),
-      files ? { data, files } : { data },
+      { ...(files ? { data, files } : { data }), ...options },
     );
     return parsePriceResult(unwrapData(resp));
   }
@@ -308,12 +308,12 @@ export class Video {
    * `scale` is the upscale factor; only models whose card has a `scale` range accept it
    * (e.g. FlashVSR: 2-4). Left unset, such models use their smallest factor.
    */
-  async upscale(params: VideoUpscaleParams): Promise<Job> {
+  async upscale(params: VideoUpscaleParams, options: RequestCallOptions = {}): Promise<Job> {
     const data: FormData_ = { model: params.model };
     if (!isUnset(params.scale)) data.scale = params.scale;
     Object.assign(data, webhookFields(params.webhook_url, params.webhook_secret));
     const files: FileList_ = [['video', normalizeFile(params.video, 'video')]];
-    const resp = await this.http.post(this.http.resolveEndpoint('vid_upscale'), { data, files });
+    const resp = await this.http.post(this.http.resolveEndpoint('vid_upscale'), { data, files, ...options });
     return jobFromResponse(this.http, resp);
   }
 
@@ -323,7 +323,7 @@ export class Video {
    * Pass the `video` itself (sent as multipart with `scale` / `duration`), or its `width`, `height`
    * and `duration` (seconds).
    */
-  async upscalePrice(params: VideoUpscalePriceParams): Promise<PriceResult> {
+  async upscalePrice(params: VideoUpscalePriceParams, options: RequestCallOptions = {}): Promise<PriceResult> {
     const url = this.http.resolveEndpoint('vid_upscale_price');
     let resp: unknown;
     if (!isUnset(params.video)) {
@@ -331,7 +331,7 @@ export class Video {
       if (!isUnset(params.scale)) data.scale = params.scale;
       if (!isUnset(params.duration)) data.duration = params.duration;
       const files: FileList_ = [['video', normalizeFile(params.video as FileInput, 'video')]];
-      resp = await this.http.post(url, { data, files });
+      resp = await this.http.post(url, { data, files, ...options });
     } else {
       const payload = dropNone({
         model: params.model,
@@ -340,7 +340,7 @@ export class Video {
         scale: params.scale,
         duration: params.duration,
       });
-      resp = await this.http.post(url, { json: payload });
+      resp = await this.http.post(url, { json: payload, ...options });
     }
     return parsePriceResult(unwrapData(resp));
   }
@@ -354,10 +354,10 @@ export class Video {
    *
    * @throws Error when there is nothing to read; `DeapiError` when the download fails or is not JSON.
    */
-  async getDescription(result: JobResult | string): Promise<VideoDescription> {
+  async getDescription(result: JobResult | string, options: RequestCallOptions = {}): Promise<VideoDescription> {
     const source = descriptionSource(result);
     if ('inline' in source) return parseVideoDescription(source.inline);
-    return parseVideoDescription(loadJson(await downloadText(this.http, source.url)) as Record<string, unknown>);
+    return parseVideoDescription(loadJson(await downloadText(this.http, source.url, options)) as Record<string, unknown>);
   }
 }
 

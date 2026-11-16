@@ -59,7 +59,7 @@ pnpm add deapi-sdk
 yarn add deapi-sdk
 ```
 
-Requires Node.js 18.17 or newer. Real-time updates use the global `WebSocket` (Node.js 22+); on
+Requires Node.js 20 or newer. Real-time updates use the global `WebSocket` (Node.js 22+); on
 older versions install [`ws`](https://www.npmjs.com/package/ws) and pass it in (see
 [Real-time updates](#real-time-updates-websocket)).
 
@@ -123,7 +123,7 @@ main().catch((err) => {
 const client = new DeapiClient({
   apiKey: 'sk-dp-<id>-<secret>',      // or DEAPI_API_KEY
   baseUrl: 'https://api.deapi.ai',     // or DEAPI_BASE_URL
-  timeout: 60_000,                     // per-request timeout in ms (default 30 000)
+  timeout: 60_000,                     // per-attempt deadline in ms (default 30 000), see below
   maxRetries: 5,                       // retry attempts (default 3)
   apiVersion: 'v2',                    // only "v2" is accepted (default)
   fillModelDefaults: true,             // default; see "Model-card defaults"
@@ -154,6 +154,22 @@ const client = new DeapiClient({
 `RateLimitError.retryAfter` is the one exception: it carries the server's `Retry-After` value in
 seconds, as sent.
 
+**Timeouts.** Python's `timeout=30.0` is an httpx per-phase timeout (connect, write and read each
+get 30 s, so the clock for the response starts only after the upload). The TypeScript `timeout` is
+one **total deadline per attempt**: sending the request, waiting, and reading the response. So that
+a slow upload of an accepted (and billed) job does not time out and get resubmitted, the deadline
+of a multipart request is extended automatically by one second per `UPLOAD_MIN_BYTES_PER_SEC`
+(100 000) bytes of body. Every resource method also takes an optional last argument
+`{ timeout, signal }` to override the timeout or cancel a single call:
+
+```ts
+const job = await client.video.upscale(
+  { video: await fileFromPath('clip.mp4'), model: 'RealESRGAN_x4' },
+  { timeout: 300_000 },                 // this call only; 0 disables the timeout
+);
+const price = await client.images.generatePrice({ prompt, model }, { signal: AbortSignal.timeout(5_000) });
+```
+
 ```ts
 const client = new DeapiClient(); // reads the environment
 
@@ -161,7 +177,8 @@ const client = new DeapiClient(); // reads the environment
 await using scoped = new DeapiClient();
 ```
 
-Options that are invalid (missing key, negative timeout, an `apiVersion` other than `v2`) throw
+Options that are invalid (missing or explicitly empty key, a `baseUrl` that is not an http(s) URL,
+a negative timeout, an `apiVersion` other than `v2`) throw
 when the client is constructed.
 
 ### Model-card defaults
@@ -497,7 +514,7 @@ try {
   be scoped: `await using rt = await client.realtime(clientId).connect();`.
 
 **WebSocket implementation.** The SDK uses the global `WebSocket` (Node.js 22+, Deno, Bun). On
-Node.js 18 / 20 install `ws` and pass its constructor:
+Node.js 20 install `ws` and pass its constructor:
 
 ```ts
 import WebSocket from 'ws';
@@ -774,8 +791,48 @@ const upload = await client.http.post(client.http.url('some/upload'), {
 await client.http.request('PATCH', client.http.url('keys/123'), { json: { active: false } });
 ```
 
-`client.http.url(path)` builds `https://api.deapi.ai/api/v2/<path>` from your `baseUrl`. Requests
-accept `json`, `data` + `files` (multipart), `params`, `headers` and `signal`.
+`client.http.url(path)` builds `https://api.deapi.ai/api/v2/<path>` from your `baseUrl` (a
+relative path such as `'keys/123'` works directly too). Requests accept `json`, `data` (form
+fields, urlencoded), `data` + `files` (multipart), `body`, `params`, `headers`, `timeout` and
+`signal`.
+
+`body` sends a ready-made `FormData`, `URLSearchParams`, `Blob` or string unchanged (field order
+kept); it cannot be combined with `json` / `data` / `files`, and the Content-Type is left to fetch
+unless you set one in `headers`:
+
+```ts
+const form = new FormData();
+form.append('model', 'X');
+form.append('image', new Blob([bytes], { type: 'image/png' }), 'a.png');
+await client.http.post('some/upload', { body: form });
+```
+
+### Raw responses and headers
+
+`client.http.requestWithResponse()` works like `request()` (same retries and error mapping) and
+also returns the final `Response` (status and headers; the body is already parsed into `data`).
+Typed errors from an HTTP response carry its headers as `err.headers`.
+
+```ts
+const { data, response } = await client.http.requestWithResponse('GET', 'account/balance');
+console.log(response.headers.get('x-ratelimit-remaining'));
+
+try {
+  await client.images.generate({ prompt, model });
+} catch (err) {
+  if (err instanceof DeapiError) console.log(err.statusCode, err.headers?.get('x-request-id'));
+}
+```
+
+`onResponse` observes every HTTP attempt that got a response, retries included (result downloads
+excepted). It receives `{ method, url, status, headers, attempt }`: response headers only, never the
+request headers or the API key. A hook that throws is logged and ignored.
+
+```ts
+const client = new DeapiClient({
+  onResponse: ({ method, url, status, attempt }) => metrics.record({ method, url, status, attempt }),
+});
+```
 
 ### Logger and headers
 
@@ -808,8 +865,8 @@ are kept (types include an index signature), so a new API field is usable before
 
 | Runtime | Support |
 |---------|---------|
-| Node.js 18.17+, 20, 22, 24 | Supported, tested in CI |
-| Node.js 18 / 20 realtime | Pass `ws` as `WebSocket` (see above) |
+| Node.js 20, 22, 24 | Supported, tested in CI |
+| Node.js 20 realtime | Pass `ws` as `WebSocket` (see above) |
 | Bun, Deno | Expected to work (standard `fetch`, `FormData`, `Blob`, `WebSocket`); not tested in CI |
 | Browsers | Not supported: an API key must never reach a browser |
 
@@ -823,10 +880,12 @@ are kept (types include an index signature), so a new API field is usable before
 | `generate_price`, `remove_background`, `list_all`, `current_usage` | `generatePrice`, `removeBackground`, `listAll`, `currentUsage` |
 | `DeapiClient` + `AsyncDeapiClient` | one promise-based `DeapiClient` |
 | Durations in seconds (`timeout=30.0`, `max_wait=300`) | Milliseconds (`timeout: 30_000`, `maxWait: 300_000`) |
+| `timeout` per phase (connect / write / read) | `timeout` is a total deadline per attempt, extended for uploads, overridable per call |
 | `Path("photo.jpg")` | `await fileFromPath('photo.jpg')` |
 | `from_=` (usage reports) | `from` |
 | `e.status_code`, `e.retry_after`, `e.resets_at` | `err.statusCode`, `err.retryAfter`, `err.resetsAt` |
 | `http_client=httpx.Client(...)` | `fetch: myFetch` |
+| `api_key=""` falls back to `DEAPI_API_KEY` | an explicitly passed empty / blank / `null` `apiKey` throws (an omitted one still uses `DEAPI_API_KEY`), so a missing per-user key never becomes the server's own key |
 | `with client.realtime(...) as rt` | `await rt.connect()` ... `await rt.close()` |
 | `pip install "deapi-sdk[ws]"` | global `WebSocket` (Node.js 22+) or `ws` |
 
@@ -869,7 +928,7 @@ npm run check:package       # publint + are-the-types-wrong
 npm run leak-check:all      # scan for keys, local paths and other things that must not ship
 ```
 
-`npm run test:integration` runs paid tests against the production API and needs `DEAPI_API_KEY`
+`npm run test:integration` runs free, read-only smoke tests against the production API (no jobs are submitted) and needs `DEAPI_API_KEY`
 (see [`.env.example`](.env.example)). See [CONTRIBUTING.md](CONTRIBUTING.md) and
 [SECURITY.md](SECURITY.md).
 

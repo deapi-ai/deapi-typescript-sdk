@@ -1,5 +1,5 @@
 import { normalizeFile, type FileInput, type NormalizedFile } from '../files.js';
-import type { FormValue, HttpClient } from '../http.js';
+import type { FormValue, HttpClient, RequestCallOptions } from '../http.js';
 import { formBool, webhookFields, type WebhookParams } from '../payload.js';
 import { jobFromResponse, type Job } from '../polling.js';
 import { parsePriceResult, type PriceResult } from '../types/common.js';
@@ -31,7 +31,7 @@ export class OCR {
   constructor(private readonly http: HttpClient) {}
 
   /** Submit an image-to-text (OCR) job. */
-  async extract(params: OCRExtractParams): Promise<Job> {
+  async extract(params: OCRExtractParams, options: RequestCallOptions = {}): Promise<Job> {
     const url = this.http.resolveEndpoint('img2txt');
     const webhook = webhookFields(params.webhook_url, params.webhook_secret);
     const data: Record<string, FormValue> = { model: params.model };
@@ -42,24 +42,24 @@ export class OCR {
     }
     Object.assign(data, webhook);
     const files: Array<[string, NormalizedFile]> = [['image', normalizeFile(params.image, 'image')]];
-    const resp = await this.http.post(url, { data, files });
+    const resp = await this.http.post(url, { data, files, ...options });
     return jobFromResponse(this.http, resp);
   }
 
   /** Calculate the price of image-to-text (OCR): pass the `image`, or its `width` and `height`. */
-  async extractPrice(params: OCRExtractPriceParams): Promise<PriceResult> {
+  async extractPrice(params: OCRExtractPriceParams, options: RequestCallOptions = {}): Promise<PriceResult> {
     const url = this.http.resolveEndpoint('img2txt_price');
     let resp: unknown;
     if (isSet(params.image)) {
       const data: Record<string, FormValue> = { model: params.model };
       if (isSet(params.language)) data.language = params.language;
-      resp = await this.http.post(url, { data, files: [['image', normalizeFile(params.image, 'image')]] });
+      resp = await this.http.post(url, { data, files: [['image', normalizeFile(params.image, 'image')]], ...options });
     } else {
       const payload: Record<string, unknown> = { model: params.model };
       if (isSet(params.language)) payload.language = params.language;
       if (isSet(params.width)) payload.width = params.width;
       if (isSet(params.height)) payload.height = params.height;
-      resp = await this.http.post(url, { json: payload });
+      resp = await this.http.post(url, { json: payload, ...options });
     }
     return parsePriceResult(unwrapData(resp));
   }

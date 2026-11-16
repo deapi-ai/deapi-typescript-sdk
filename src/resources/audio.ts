@@ -1,6 +1,6 @@
 import { MUSIC_KEYS, MUSIC_PRICE_KEYS, TTS_KEYS, fillPayload } from '../cards.js';
 import { normalizeFile, type FileInput, type NormalizedFile } from '../files.js';
-import type { FormValue, HttpClient } from '../http.js';
+import type { FormValue, HttpClient, RequestCallOptions } from '../http.js';
 import { dropNone, webhookFields } from '../payload.js';
 import { jobFromResponse, type Job } from '../polling.js';
 import type { Text2AudioParams, Text2MusicParams, TtsMode } from '../types/audio.js';
@@ -111,10 +111,10 @@ function buildMusicRequest(params: ComposeParams): [Body, Files] {
 export class Audio {
   constructor(private readonly http: HttpClient) {}
 
-  private async send(url: string, body: Body, files: Files): Promise<unknown> {
+  private async send(url: string, body: Body, files: Files, options: RequestCallOptions): Promise<unknown> {
     return files.length > 0
-      ? this.http.post(url, { data: body as Record<string, FormValue>, files })
-      : this.http.post(url, { json: body });
+      ? this.http.post(url, { data: body as Record<string, FormValue>, files, ...options })
+      : this.http.post(url, { json: body, ...options });
   }
 
   /**
@@ -125,11 +125,11 @@ export class Audio {
    * `mode` / `voice` is filled from the card too (voice-design or voice-clone only models get their
    * mode, custom-voice models their default voice). `ref_audio` makes the request multipart.
    */
-  async synthesize(params: SynthesizeParams): Promise<Job> {
+  async synthesize(params: SynthesizeParams, options: RequestCallOptions = {}): Promise<Job> {
     const url = this.http.resolveEndpoint('txt2audio');
     const [data, files] = buildTtsRequest(params);
-    await fillPayload(this.http, data, TTS_KEYS, { form: files.length > 0, tts: true });
-    const resp = await this.send(url, data, files);
+    await fillPayload(this.http, data, TTS_KEYS, { form: files.length > 0, tts: true, signal: options.signal });
+    const resp = await this.send(url, data, files, options);
     return jobFromResponse(this.http, resp);
   }
 
@@ -139,7 +139,7 @@ export class Audio {
    * Unset `lang`, `format`, `speed` and `sample_rate` are taken from the model's `info.defaults`
    * (one catalogue request per client, cached; disable with `fillModelDefaults: false`).
    */
-  async synthesizePrice(params: SynthesizePriceParams): Promise<PriceResult> {
+  async synthesizePrice(params: SynthesizePriceParams, options: RequestCallOptions = {}): Promise<PriceResult> {
     const url = this.http.resolveEndpoint('txt2audio_price');
     const payload: Body = dropNone({
       model: params.model,
@@ -153,8 +153,8 @@ export class Audio {
       voice: params.voice,
       instruct: params.instruct,
     });
-    await fillPayload(this.http, payload, TTS_KEYS, { tts: true });
-    const resp = await this.http.post(url, { json: payload });
+    await fillPayload(this.http, payload, TTS_KEYS, { tts: true, signal: options.signal });
+    const resp = await this.http.post(url, { json: payload, ...options });
     return parsePriceResult(unwrapData(resp));
   }
 
@@ -169,11 +169,11 @@ export class Audio {
    * `info.defaults` (one catalogue request per client, cached; disable with
    * `fillModelDefaults: false`); `seed` defaults to -1 (random).
    */
-  async compose(params: ComposeParams): Promise<Job> {
+  async compose(params: ComposeParams, options: RequestCallOptions = {}): Promise<Job> {
     const url = this.http.resolveEndpoint('txt2music');
     const [payload, files] = buildMusicRequest(params);
-    await fillPayload(this.http, payload, MUSIC_KEYS, { seed: true, form: files.length > 0 });
-    const resp = await this.send(url, payload, files);
+    await fillPayload(this.http, payload, MUSIC_KEYS, { seed: true, form: files.length > 0, signal: options.signal });
+    const resp = await this.send(url, payload, files, options);
     return jobFromResponse(this.http, resp);
   }
 
@@ -183,7 +183,7 @@ export class Audio {
    * Unset `inference_steps` is taken from the model's `info.defaults` (one catalogue request per
    * client, cached; disable with `fillModelDefaults: false`).
    */
-  async composePrice(params: ComposePriceParams): Promise<PriceResult> {
+  async composePrice(params: ComposePriceParams, options: RequestCallOptions = {}): Promise<PriceResult> {
     const url = this.http.resolveEndpoint('txt2music_price');
     const payload: Body = dropNone({
       model: params.model,
@@ -197,8 +197,8 @@ export class Audio {
       timesignature: params.timesignature,
       vocal_language: params.vocal_language,
     });
-    await fillPayload(this.http, payload, MUSIC_PRICE_KEYS);
-    const resp = await this.http.post(url, { json: payload });
+    await fillPayload(this.http, payload, MUSIC_PRICE_KEYS, { signal: options.signal });
+    const resp = await this.http.post(url, { json: payload, ...options });
     return parsePriceResult(unwrapData(resp));
   }
 }

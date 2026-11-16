@@ -1,4 +1,4 @@
-import type { HttpClient, QueryValue } from '../http.js';
+import type { HttpClient, QueryValue, RequestCallOptions } from '../http.js';
 import { parseBalance, type Balance } from '../types/common.js';
 import {
   parseAccount,
@@ -66,14 +66,14 @@ export class AccountResource {
   constructor(private readonly http: HttpClient) {}
 
   /** Balance, currency and auto top-up settings (`GET /account`). ADMIN key only. */
-  async get(): Promise<Account> {
-    const resp = await this.http.get(this.http.resolveEndpoint('account'));
+  async get(options: RequestCallOptions = {}): Promise<Account> {
+    const resp = await this.http.get(this.http.resolveEndpoint('account'), options);
     return parseAccount(unwrapData(resp));
   }
 
   /** Current balance (`GET /account/balance`). ADMIN key only. */
-  async balance(): Promise<Balance> {
-    const resp = await this.http.get(this.http.resolveEndpoint('balance'));
+  async balance(options: RequestCallOptions = {}): Promise<Balance> {
+    const resp = await this.http.get(this.http.resolveEndpoint('balance'), options);
     return parseBalance(unwrapData(resp));
   }
 
@@ -82,8 +82,11 @@ export class AccountResource {
    *
    * `group_by` is one of `day`, `hour`, `key`, `type`, `model`.
    */
-  async usage(params: UsageParams = {}): Promise<UsageReport> {
-    const resp = await this.http.get(this.http.resolveEndpoint('account_usage'), { params: usageParams(params) });
+  async usage(params: UsageParams = {}, options: RequestCallOptions = {}): Promise<UsageReport> {
+    const resp = await this.http.get(this.http.resolveEndpoint('account_usage'), {
+      params: usageParams(params),
+      ...options,
+    });
     return parseUsageReport(unwrapData(resp));
   }
 
@@ -93,8 +96,11 @@ export class AccountResource {
    * `limit` is the page size (default 50, max 100; `per_page` is an alias, `limit` wins).
    * Items carry `id`, `amount`, `currency`, `status`, `provider` and `created_at`.
    */
-  async payments(params: PageParams = {}): Promise<PaymentsPage> {
-    const resp = await this.http.get(this.http.resolveEndpoint('account_payments'), { params: pageParams(params) });
+  async payments(params: PageParams = {}, options: RequestCallOptions = {}): Promise<PaymentsPage> {
+    const resp = await this.http.get(this.http.resolveEndpoint('account_payments'), {
+      params: pageParams(params),
+      ...options,
+    });
     return parsePaymentsPage(resp);
   }
 }

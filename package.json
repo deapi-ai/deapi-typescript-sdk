@@ -48,7 +48,7 @@
   ],
   "sideEffects": false,
   "engines": {
-    "node": ">=18.17"
+    "node": ">=20"
   },
   "scripts": {
     "build": "tsup",
@@ -63,7 +63,7 @@
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.2",
-    "@types/node": "^20.17.0",
+    "@types/node": "^20.19.0",
     "publint": "^0.3.12",
     "tsup": "^8.5.1",
     "tsx": "^4.23.15",

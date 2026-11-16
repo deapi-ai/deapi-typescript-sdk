@@ -578,7 +578,9 @@ describe('video.describe', () => {
     });
     expect(job.requestId).toBe('job-1');
     expect(mock.last.path).toBe('/api/v2/videos/descriptions');
-    expect(formFields(mock.last.form)).toEqual({
+    expect(mock.last.headers.get('content-type')).toBe('application/x-www-form-urlencoded');
+    expect(mock.last.form).toBeUndefined();
+    expect(formFields(mock.last.urlencoded)).toEqual({
       model: 'Marlin_2B',
       video_url: 'https://example.com/v',
       preset: 'fast',
@@ -637,16 +639,16 @@ describe('video.describePrice', () => {
     const client = makeClient(mock);
     const price = await client.video.describePrice({ model: 'm', duration_seconds: 90, platform: 'tiktok', preset: 'balanced' });
     expect(price.price).toBe(0.5);
-    expect(formFields(mock.last.form)).toEqual({ model: 'm', duration_seconds: '90', platform: 'tiktok', preset: 'balanced' });
+    expect(formFields(mock.last.urlencoded)).toEqual({ model: 'm', duration_seconds: '90', platform: 'tiktok', preset: 'balanced' });
     await client.video.describePrice({ model: 'm', duration_seconds: 30 });
-    expect(formFields(mock.last.form)).toEqual({ model: 'm', duration_seconds: '30' });
+    expect(formFields(mock.last.urlencoded)).toEqual({ model: 'm', duration_seconds: '30' });
   });
 
   it('quotes by URL and by file', async () => {
     const mock = new MockFetch().on('POST', 'videos/descriptions/price', priced(0.5));
     const client = makeClient(mock);
     await client.video.describePrice({ model: 'm', video_url: 'https://example.com/v', include_metadata: false });
-    expect(formFields(mock.last.form).include_metadata).toBe('0');
+    expect(formFields(mock.last.urlencoded).include_metadata).toBe('0');
     await client.video.describePrice({ model: 'm', video_file: bytes('f') });
     expect(await fileText(mock.last, 'video_file')).toBe('f');
   });

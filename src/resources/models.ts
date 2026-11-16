@@ -1,4 +1,5 @@
-import type { HttpClient, QueryValue } from '../http.js';
+import { MAX_PAGES } from '../cards.js';
+import type { HttpClient, QueryValue, RequestCallOptions } from '../http.js';
 import { parseModelsResponse, type ModelInfo, type ModelsResponse } from '../types/common.js';
 
 /** Server-side page-size cap for `GET /models` (`limit` is capped at 50 by the API). */
@@ -39,7 +40,8 @@ function buildParams(http: HttpClient, params: ModelListParams): Record<string, 
 
 /** `meta.last_page` decides; without it, a full page means more may follow (never stop on a short one early). */
 function hasNext(resp: ModelsResponse, page: number): boolean {
-  if (resp.data.length === 0) return false;
+  // Hard cap: a server reporting a wrong last_page must not make listAll() loop forever.
+  if (resp.data.length === 0 || page >= MAX_PAGES) return false;
   const last = resp.meta?.last_page;
   if (last) return page < last;
   return resp.data.length >= MAX_PAGE_SIZE;
@@ -57,13 +59,16 @@ export class Models {
    * `created_at`, `updated_at`, optionally prefixed with `-` (default `-created_at`).
    * Check `response.meta.last_page` to know whether more pages exist, or use {@link listAll}.
    */
-  async list(params: ModelListParams = {}): Promise<ModelsResponse> {
-    const resp = await this.http.get(this.http.resolveEndpoint('models'), { params: buildParams(this.http, params) });
+  async list(params: ModelListParams = {}, options: RequestCallOptions = {}): Promise<ModelsResponse> {
+    const resp = await this.http.get(this.http.resolveEndpoint('models'), {
+      params: buildParams(this.http, params),
+      ...options,
+    });
     return parseModelsResponse(resp);
   }
 
-  /** Fetch every page (`limit` 50) and return all models. */
-  async listAll(params: ModelFilterParams = {}): Promise<ModelInfo[]> {
+  /** Fetch every page (`limit` 50, at most `MAX_PAGES` = 50 pages) and return all models. */
+  async listAll(params: ModelFilterParams = {}, options: RequestCallOptions = {}): Promise<ModelInfo[]> {
     const models: ModelInfo[] = [];
     for (let page = 1; ; page++) {
       const resp = await this.list({
@@ -72,14 +77,14 @@ export class Models {
         inference_types: params.inference_types,
         tags: params.tags,
         sort: params.sort,
-      });
+      }, options);
       models.push(...resp.data);
       if (!hasNext(resp, page)) return models;
     }
   }
 
   /** Find a model by slug in the full catalogue, or `undefined` if not available. */
-  async get(slug: string): Promise<ModelInfo | undefined> {
-    return (await this.listAll()).find((m) => m.slug === slug);
+  async get(slug: string, options: RequestCallOptions = {}): Promise<ModelInfo | undefined> {
+    return (await this.listAll({}, options)).find((m) => m.slug === slug);
   }
 }

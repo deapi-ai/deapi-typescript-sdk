@@ -34,4 +34,4 @@ with Python SDK 0.5.2 (deAPI API v2).
 - File inputs as `Blob`/`File`, `Uint8Array`/`Buffer`, `ArrayBuffer`, `{ data, filename }` or
   `fileFromPath()`. A bare string is never read as a path.
 - `client.http` for calling endpoints the SDK does not wrap yet.
-- Dual ESM + CommonJS build with type declarations; zero runtime dependencies; Node.js 18.17+.
+- Dual ESM + CommonJS build with type declarations; zero runtime dependencies; Node.js 20+.

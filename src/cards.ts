@@ -16,7 +16,7 @@
  * free-text fields are never filled; `seed` falls back to `-1` (random) where the API requires it.
  */
 import type { HttpClient } from './http.js';
-import { isPlainObject } from './utils.js';
+import { abortError, isPlainObject } from './utils.js';
 
 export const PAGE_SIZE = 50; // the API caps `limit` at 50
 export const MAX_PAGES = 50; // safety bound on pagination
@@ -215,6 +215,31 @@ export interface FillOptions {
   form?: boolean;
   /** Also fill TTS `mode` / `voice`. */
   tts?: boolean;
+  /**
+   * Stop waiting for the catalogue when this aborts (rejects with its reason). The shared fetch
+   * itself keeps running for the other callers, so one caller's abort never poisons the cache.
+   */
+  signal?: AbortSignal | undefined;
+}
+
+/** `promise`, or a rejection with the signal's reason as soon as `signal` aborts. */
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(signal.reason ?? abortError());
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason ?? abortError());
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (v) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(v);
+      },
+      (e: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(e);
+      },
+    );
+  });
 }
 
 function apply(cache: CardCache, payload: Payload, keys: readonly string[], opts: FillOptions): Payload {
@@ -247,6 +272,8 @@ export async function fillPayload<T extends Payload>(
   opts: FillOptions = {},
 ): Promise<T> {
   if (!http.config.fillModelDefaults || !payload.model) return payload;
-  const cache = needsCard(payload, keys, opts.tts ?? false) ? await ensure(http, payload.model) : cardCache(http);
+  const cache = needsCard(payload, keys, opts.tts ?? false)
+    ? await untilAborted(ensure(http, payload.model), opts.signal)
+    : cardCache(http);
   return apply(cache, payload, keys, opts) as T;
 }

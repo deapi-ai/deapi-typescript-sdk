@@ -1,5 +1,5 @@
 import { normalizeFile, type FileInput, type NormalizedFile } from '../files.js';
-import type { FormValue, HttpClient } from '../http.js';
+import type { FormValue, HttpClient, RequestCallOptions } from '../http.js';
 import { parsePriceResult, type PriceResult } from '../types/common.js';
 import { isPlainObject, unwrapData } from '../utils.js';
 
@@ -101,16 +101,16 @@ export class Prompts {
    * {@link PromptBoosterType}. The returned `negative_prompt` is ignored by models without
    * negative-prompt support.
    */
-  async enhance(params: EnhancePromptParams): Promise<EnhancePromptResult> {
+  async enhance(params: EnhancePromptParams, options: RequestCallOptions = {}): Promise<EnhancePromptResult> {
     const url = this.http.resolveEndpoint('prompts_enhance');
-    const resp = await this.http.post(url, buildEnhanceParts(params));
+    const resp = await this.http.post(url, { ...buildEnhanceParts(params), ...options });
     return parseEnhancePromptResult(unwrapData(resp));
   }
 
   /** Calculate the price of a prompt enhancement. */
-  async enhancePrice(params: EnhancePromptPriceParams): Promise<PriceResult> {
+  async enhancePrice(params: EnhancePromptPriceParams, options: RequestCallOptions = {}): Promise<PriceResult> {
     const url = this.http.resolveEndpoint('prompts_enhance_price');
-    const resp = await this.http.post(url, buildEnhanceParts(params));
+    const resp = await this.http.post(url, { ...buildEnhanceParts(params), ...options });
     return parsePriceResult(unwrapData(resp));
   }
 }

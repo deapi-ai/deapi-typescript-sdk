@@ -34,17 +34,48 @@ describe('resolveConfig', () => {
 
   it('requires an API key', () => {
     expect(() => resolveConfig({ baseUrl: TEST_BASE_URL })).toThrow('API key is required');
-    expect(() => new DeapiClient({ apiKey: '   ' })).toThrow('API key is required');
   });
 
-  it('treats empty strings as unset, like Python `or`', () => {
+  it.each([[''], ['   '], [null]])(
+    'an explicitly passed but empty apiKey (%j) throws and never falls back to DEAPI_API_KEY',
+    (apiKey) => {
+      vi.stubEnv('DEAPI_API_KEY', 'env-key');
+      expect(() => resolveConfig({ apiKey: apiKey as string })).toThrow('apiKey was passed but is empty');
+      expect(() => new DeapiClient({ apiKey: apiKey as string })).toThrow('never falls back');
+    },
+  );
+
+  it('an omitted apiKey (undefined) still uses DEAPI_API_KEY', () => {
     vi.stubEnv('DEAPI_API_KEY', 'env-key');
+    expect(resolveConfig({ apiKey: undefined }).apiKey).toBe('env-key');
+  });
+
+  it('an empty baseUrl / apiVersion counts as unset, like Python `or`', () => {
     vi.stubEnv('DEAPI_BASE_URL', 'https://env.example.com');
-    const c = resolveConfig({ apiKey: '', baseUrl: '', apiVersion: '' });
-    expect(c.apiKey).toBe('env-key');
+    const c = resolveConfig({ apiKey: TEST_API_KEY, baseUrl: '', apiVersion: '' });
     expect(c.baseUrl).toBe('https://env.example.com');
     expect(c.apiVersion).toBe('v2');
   });
+
+  it.each([['not a url'], ['example.com'], ['ftp://example.com'], ['ws://example.com'], ['/api']])(
+    'rejects an invalid baseUrl (%j)',
+    (baseUrl) => {
+      expect(() => resolveConfig({ apiKey: TEST_API_KEY, baseUrl })).toThrow('Invalid baseUrl');
+      expect(() => new DeapiClient({ apiKey: TEST_API_KEY, baseUrl })).toThrow('Invalid baseUrl');
+    },
+  );
+
+  it('rejects an invalid DEAPI_BASE_URL', () => {
+    vi.stubEnv('DEAPI_BASE_URL', 'nope');
+    expect(() => resolveConfig({ apiKey: TEST_API_KEY })).toThrow('Invalid baseUrl');
+  });
+
+  it.each([['http://localhost:8080'], ['https://example.com/proxy/'], [' https://example.com ']])(
+    'accepts an http(s) baseUrl (%j)',
+    (baseUrl) => {
+      expect(resolveConfig({ apiKey: TEST_API_KEY, baseUrl }).baseUrl).toMatch(/^https?:\/\/[^ ]*[^/ ]$/);
+    },
+  );
 
   it('has the documented defaults', () => {
     const c = resolveConfig({ apiKey: TEST_API_KEY });

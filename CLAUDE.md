@@ -21,7 +21,7 @@ Never `git push` or `npm publish` unless the user explicitly asks.
 ## Conventions
 
 - Zero runtime dependencies. Uses global `fetch`, `FormData`, `Blob`, `WebSocket` (injectable).
-- Node >= 18.17. Dual ESM + CJS build via tsup; tests via vitest; `npm run typecheck` must pass.
+- Node >= 20 (Node 18 is end-of-life). Dual ESM + CJS build via tsup; tests via vitest; `npm run typecheck` must pass.
 - Request parameters keep the API wire names (snake_case: `negative_prompt`, `webhook_url`), like
   the API docs. Client options, method names and helper options are camelCase
   (`apiKey`, `generatePrice`, `job.wait({ pollInterval })`).

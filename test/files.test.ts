@@ -194,11 +194,11 @@ describe('low-level multipart files (client.http)', () => {
     expect(normalizeFilePart(bytes('x'), 'images[]').filename).toBe('images.bin');
   });
 
-  it('form data: booleans as 1/0, arrays repeated, null/undefined skipped', async () => {
+  const FIELDS = { t: true, f: false, n: 3, list: ['a', 'b'], skip: null, gone: undefined };
+
+  it('multipart fields with files: booleans as 1/0, arrays repeated, null/undefined skipped', async () => {
     const mock = new MockFetch().on('POST', URL, OK);
-    await makeClient(mock).http.post(URL, {
-      data: { t: true, f: false, n: 3, list: ['a', 'b'], skip: null, gone: undefined },
-    });
+    await makeClient(mock).http.post(URL, { data: FIELDS, files: { image: bytes('x') } });
     const form = mock.last.form;
     expect(formValues(form, 't')).toEqual(['1']);
     expect(formValues(form, 'f')).toEqual(['0']);
@@ -206,8 +206,24 @@ describe('low-level multipart files (client.http)', () => {
     expect(formValues(form, 'list')).toEqual(['a', 'b']);
     expect(form!.has('skip')).toBe(false);
     expect(form!.has('gone')).toBe(false);
+    expect(mock.last.urlencoded).toBeUndefined();
     // multipart: fetch sets the boundary content type itself
     expect(mock.last.headers.get('content-type')).toBeNull();
+  });
+
+  it('fields without files are urlencoded (like httpx), with the same value rules', async () => {
+    const mock = new MockFetch().on('POST', URL, OK);
+    await makeClient(mock).http.post(URL, { data: FIELDS });
+    expect(mock.last.form).toBeUndefined();
+    expect(mock.last.headers.get('content-type')).toBe('application/x-www-form-urlencoded');
+    expect(mock.last.urlencoded?.toString()).toBe('t=1&f=0&n=3&list=a&list=b');
+  });
+
+  it('an explicit empty `files` list forces multipart', async () => {
+    const mock = new MockFetch().on('POST', URL, OK);
+    await makeClient(mock).http.post(URL, { data: { a: 'b' }, files: [] });
+    expect(formFields(mock.last.form)).toEqual({ a: 'b' });
+    expect(mock.last.urlencoded).toBeUndefined();
   });
 
   it('a rate-limited resend sends the whole file again', async () => {

@@ -1,5 +1,5 @@
 import { JobTimeoutError } from './errors.js';
-import type { HttpClient } from './http.js';
+import type { HttpClient, RequestCallOptions } from './http.js';
 import { JobStatus } from './types/enums.js';
 import { parseJobResult, type JobResult } from './types/common.js';
 import { sleep, unwrapData } from './utils.js';
@@ -41,9 +41,9 @@ export class Job {
   }
 
   /** Poll once and return the current status. */
-  async status(options: { signal?: AbortSignal } = {}): Promise<JobResult> {
+  async status(options: RequestCallOptions = {}): Promise<JobResult> {
     const url = `${this.statusUrl}/${encodeURIComponent(this.requestId)}`;
-    const resp = await this.http.get(url, options.signal ? { signal: options.signal } : {});
+    const resp = await this.http.get(url, options);
     return parseJobResult(unwrapData(resp));
   }
 
@@ -71,13 +71,13 @@ export class Job {
   }
 
   /** Whether the job is done. Makes an HTTP request each time. */
-  async isDone(): Promise<boolean> {
-    return (await this.status()).status === JobStatus.DONE;
+  async isDone(options: RequestCallOptions = {}): Promise<boolean> {
+    return (await this.status(options)).status === JobStatus.DONE;
   }
 
   /** Whether the job errored. Makes an HTTP request each time. */
-  async isError(): Promise<boolean> {
-    return (await this.status()).status === JobStatus.ERROR;
+  async isError(options: RequestCallOptions = {}): Promise<boolean> {
+    return (await this.status(options)).status === JobStatus.ERROR;
   }
 
   toString(): string {
@@ -99,8 +99,8 @@ export class Jobs {
   }
 
   /** Poll a job once and return its current status. */
-  status(requestId: string): Promise<JobResult> {
-    return this.get(requestId).status();
+  status(requestId: string, options: RequestCallOptions = {}): Promise<JobResult> {
+    return this.get(requestId).status(options);
   }
 }
 
