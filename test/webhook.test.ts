@@ -3,14 +3,14 @@ import { describe, expect, it } from 'vitest';
 import { DeapiError } from '../src/errors.js';
 import { InvalidSignatureError, constructEvent, verifySignature, type WebhookEvent } from '../src/webhook.js';
 
-const SECRET = 'whsec_test_secret_123';
+const SECRET = 'whsec_test_secret_123'; // leak-check: allow secret-assignment
 
 const SAMPLE_PAYLOAD = JSON.stringify({
   event: 'job.completed',
   delivery_id: 'd1234567-abcd-efgh-ijkl-000000000001',
   timestamp: '2024-01-15T10:30:45.000Z',
   data: {
-    job_request_id: 'c08a339c-73e5-4d67-a4d5-231302fbff9a',
+    job_request_id: '00000000-0000-4000-8000-000000000001',
     status: 'done',
     previous_status: 'processing',
     job_type: 'txt2img',
@@ -120,7 +120,7 @@ describe('constructEvent', () => {
     expect(event.type).toBe('job.completed');
     expect(Object.keys(event)).not.toContain('type');
     expect(event.delivery_id).toBe('d1234567-abcd-efgh-ijkl-000000000001');
-    expect(event.data.job_request_id).toBe('c08a339c-73e5-4d67-a4d5-231302fbff9a');
+    expect(event.data.job_request_id).toBe('00000000-0000-4000-8000-000000000001');
     expect(event.data.status).toBe('done');
     expect(event.data.previous_status).toBe('processing');
     expect(event.data.job_type).toBe('txt2img');

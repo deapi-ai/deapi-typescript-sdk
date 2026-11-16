@@ -7,9 +7,9 @@ It is a port of the official Python SDK; behaviour should match it unless a JS i
 
 Everything here ships to npm and GitHub. Before every commit (and before `npm pack` / publish):
 
-1. Run `npm run leak-check` (scans staged files; the local pre-commit hook runs it too).
+1. Run `npm run leak-check` (scans staged files; the local pre-commit hook runs it, and a commit-msg hook scans the message). Install both hooks in a fresh clone with `npm run hooks:install`.
 2. Review `git diff --cached` by eye for anything the script cannot know about.
-3. Check `npm pack --dry-run` lists only `dist/`, `README.md`, `LICENSE`, `CHANGELOG.md`, `package.json`.
+3. `npm run leak-check:pack` (after `npm run build`) scans the publishable files incl. source maps; `npm pack --dry-run` must list only `dist/`, `README.md`, `LICENSE`, `CHANGELOG.md`, `package.json`.
 
 Never commit: real API keys (`sk-dp-...`, `<id>|<secret>`), tokens, `.env` files, internal or
 non-production hostnames/URLs, internal ticket IDs, people's names or emails, absolute local paths,

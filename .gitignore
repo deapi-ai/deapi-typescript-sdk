@@ -6,3 +6,12 @@ coverage/
 .env.*
 !.env.example
 .DS_Store
+
+# Local tooling and secrets
+.claude/settings.local.json
+.npmrc
+.vscode/
+.idea/
+.vs/
+*.swp
+*.log

@@ -233,4 +233,23 @@ describe('models.listAll page cap', () => {
     expect(mock.calls).toHaveLength(MAX_PAGES);
     expect(models).toHaveLength(MAX_PAGES);
   });
+
+  it('warns when the cap cuts the list short of meta.last_page', async () => {
+    let n = 0;
+    const mock = new MockFetch().on('GET', 'models', () => page([`m${(n += 1)}`], n, 80));
+    const { warnings, logger } = captureLogger();
+    await makeClient(mock, { logger }).models.listAll();
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(`stopped after ${MAX_PAGES} pages`);
+    expect(warnings[0]).toContain('reports 80 pages');
+    expect(warnings[0]).toContain('truncated');
+  });
+
+  it('does not warn when the last page is exactly the cap', async () => {
+    let n = 0;
+    const mock = new MockFetch().on('GET', 'models', () => page([`m${(n += 1)}`], n, MAX_PAGES));
+    const { warnings, logger } = captureLogger();
+    expect(await makeClient(mock, { logger }).models.listAll()).toHaveLength(MAX_PAGES);
+    expect(warnings).toEqual([]);
+  });
 });

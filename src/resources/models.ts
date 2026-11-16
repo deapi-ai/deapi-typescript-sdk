@@ -39,9 +39,8 @@ function buildParams(http: HttpClient, params: ModelListParams): Record<string, 
 }
 
 /** `meta.last_page` decides; without it, a full page means more may follow (never stop on a short one early). */
-function hasNext(resp: ModelsResponse, page: number): boolean {
-  // Hard cap: a server reporting a wrong last_page must not make listAll() loop forever.
-  if (resp.data.length === 0 || page >= MAX_PAGES) return false;
+function morePages(resp: ModelsResponse, page: number): boolean {
+  if (resp.data.length === 0) return false;
   const last = resp.meta?.last_page;
   if (last) return page < last;
   return resp.data.length >= MAX_PAGE_SIZE;
@@ -79,7 +78,17 @@ export class Models {
         sort: params.sort,
       }, options);
       models.push(...resp.data);
-      if (!hasNext(resp, page)) return models;
+      if (!morePages(resp, page)) return models;
+      // Hard cap: a server reporting a wrong last_page must not make listAll() loop forever.
+      if (page >= MAX_PAGES) {
+        const last = resp.meta?.last_page;
+        this.http.logger.warn(
+          `[deapi] models.listAll() stopped after ${MAX_PAGES} pages (${models.length} models)` +
+            (last ? ` although the API reports ${last} pages` : '') +
+            '; the list may be truncated. Narrow it with inference_types / tags.',
+        );
+        return models;
+      }
     }
   }
 

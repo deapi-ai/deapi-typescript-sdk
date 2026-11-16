@@ -53,6 +53,8 @@ jobs:
         run: npm run leak-check:all
       - name: Build
         run: npm run build
+      - name: Leak check (packed files incl. source maps)
+        run: npm run leak-check:pack
       - name: Check package (publint + are-the-types-wrong)
         run: npm run check:package
       - name: Packed files

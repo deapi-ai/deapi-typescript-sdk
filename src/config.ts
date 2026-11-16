@@ -33,8 +33,13 @@ export interface ResponseInfo {
   attempt: number;
 }
 
-/** `ClientOptions.onResponse`: observe every HTTP attempt (logging, metrics, rate-limit headers). */
-export type ResponseHook = (info: ResponseInfo) => void;
+/**
+ * `ClientOptions.onResponse`: observe every HTTP attempt (logging, metrics, rate-limit headers).
+ * It may be async; it is not awaited, and a rejection is logged.
+ */
+// A union of function types (not `=> void | Promise<void>`) so that both a plain callback that
+// happens to return a value (`(i) => log.push(i)`) and an async function are accepted.
+export type ResponseHook = ((info: ResponseInfo) => void) | ((info: ResponseInfo) => Promise<void>);
 
 /** Options accepted by {@link DeapiClient}. Every option is optional; the environment fills the rest. */
 export interface ClientOptions {
@@ -130,6 +135,15 @@ export function checkBaseUrl(value: string): string {
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     throw new Error(`Invalid baseUrl ${JSON.stringify(value)}: only http:// and https:// are supported`);
+  }
+  if (url.username || url.password) {
+    throw new Error('Invalid baseUrl: credentials in the URL are not supported (the API key is sent as a header)');
+  }
+  if (url.search || url.hash || /[?#]/.test(value)) {
+    throw new Error(
+      `Invalid baseUrl ${JSON.stringify(value)}: it must not contain a query string or fragment ` +
+        '(endpoint paths are appended to it)',
+    );
   }
   return value;
 }

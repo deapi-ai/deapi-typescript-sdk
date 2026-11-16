@@ -100,6 +100,11 @@ function formEntries(data: Record<string, FormValue> | undefined): Array<[string
 
 const utf8 = new TextEncoder();
 
+/** Whether a request body is a one-shot `ReadableStream` (not re-sendable; needs `duplex`). */
+function isStream(body: unknown): body is ReadableStream {
+  return typeof ReadableStream !== 'undefined' && body instanceof ReadableStream;
+}
+
 /** Bytes to upload for a ready-made body, for the upload-aware deadline (0 when unknown/small). */
 function bodySize(body: BodyInit): number {
   if (body instanceof Blob) return body.size;
@@ -286,6 +291,8 @@ export class HttpClient {
           throw err;
         }
         lastError = err;
+        // A one-shot stream body was consumed by this attempt and cannot be sent again.
+        if (isStream(options.body)) throw err;
         const wait = this.shouldRetry(err, attempt, upper);
         if (wait === undefined) throw err;
         await this.sleep(wait, options.signal);
@@ -386,6 +393,8 @@ export class HttpClient {
     try {
       const init: RequestInit = { method, headers };
       if (body !== undefined) init.body = body;
+      // Node's fetch requires `duplex: 'half'` for a streaming request body.
+      if (isStream(body)) (init as RequestInit & { duplex?: 'half' }).duplex = 'half';
       if (combined.signal) init.signal = combined.signal;
       let response: Response;
       try {
@@ -408,13 +417,27 @@ export class HttpClient {
     }
   }
 
-  /** Call the `onResponse` hook (never with request headers); a throwing hook is logged, not fatal. */
+  /**
+   * Call the `onResponse` hook (never with request headers). A hook that throws, or returns a
+   * promise that rejects, is logged and otherwise ignored (never an unhandled rejection).
+   */
   private notifyResponse(method: string, url: string, response: Response, attempt: number): void {
     if (!this.onResponse) return;
-    try {
-      this.onResponse({ method, url, status: response.status, headers: response.headers, attempt });
-    } catch (err) {
+    const warn = (err: unknown): void =>
       this.logger.warn(`[deapi] onResponse hook threw: ${err instanceof Error ? err.message : String(err)}`);
+    try {
+      const result: unknown = this.onResponse({
+        method,
+        url,
+        status: response.status,
+        headers: response.headers,
+        attempt,
+      });
+      if (result && typeof (result as PromiseLike<void>).then === 'function') {
+        Promise.resolve(result as PromiseLike<void>).catch(warn);
+      }
+    } catch (err) {
+      warn(err);
     }
   }
 

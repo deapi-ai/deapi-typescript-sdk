@@ -194,7 +194,7 @@ describe('keys', () => {
   });
 
   it('create() exposes the secret and sends only the given fields', async () => {
-    const mock = new MockFetch().on('POST', 'keys', data({ ...KEY, id: 9, secret: 'sk-dp-9-placeholder' }, 201));
+    const mock = new MockFetch().on('POST', 'keys', data({ ...KEY, id: 9, secret: 'sk-dp-9-placeholder' }, 201)); // leak-check: allow secret-assignment
     const k = await makeClient(mock).keys.create({
       name: 'ci',
       expires_at: new Date(Date.UTC(2027, 0, 1)),

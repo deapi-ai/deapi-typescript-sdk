@@ -242,7 +242,7 @@ export class Images {
         quality: params.quality,
       }),
       IMAGE_KEYS,
-      { seed: true },
+      { seed: true, signal: options.signal },
     );
     const resp = await this.http.post(url, { json: payload, ...options });
     return parsePriceResult(unwrapData(resp));
