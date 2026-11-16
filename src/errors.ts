@@ -1,0 +1,182 @@
+export interface DeapiErrorOptions {
+  statusCode?: number | undefined;
+  body?: Record<string, unknown> | undefined;
+  /** Machine-readable error code sent by the API (e.g. `invalid_key`). */
+  code?: string | undefined;
+  cause?: unknown;
+}
+
+/** Base class for every error thrown by the SDK. */
+export class DeapiError extends Error {
+  readonly statusCode: number | undefined;
+  readonly body: Record<string, unknown> | undefined;
+  /** Machine-readable error code from the API (`code` field), or `undefined`. */
+  readonly code: string | undefined;
+
+  constructor(message: string, options: DeapiErrorOptions = {}) {
+    super(message, options.cause !== undefined ? { cause: options.cause } : undefined);
+    this.name = new.target.name;
+    this.statusCode = options.statusCode;
+    this.body = options.body;
+    let code = options.code;
+    if (code === undefined && options.body && typeof options.body.code === 'string') {
+      code = options.body.code;
+    }
+    this.code = code;
+  }
+}
+
+/** 401 — Missing, invalid, expired or revoked API key (see `code`). */
+export class AuthenticationError extends DeapiError {}
+
+/** 402 — Payment required (the API key's spend limit). */
+export class PaymentRequiredError extends DeapiError {}
+
+export interface KeyLimitExceededOptions extends DeapiErrorOptions {
+  limit?: number | undefined;
+  used?: number | undefined;
+  remaining?: number | undefined;
+  resetsAt?: string | undefined;
+}
+
+/**
+ * 402 `key_limit_exceeded` — the API key's spend limit is used up.
+ * This is the per-key limit, not the account balance (see {@link InsufficientBalanceError}).
+ */
+export class KeyLimitExceededError extends PaymentRequiredError {
+  readonly limit: number | undefined;
+  readonly used: number | undefined;
+  readonly remaining: number | undefined;
+  /** Raw value from the API (ISO datetime string) or `undefined`. */
+  readonly resetsAt: string | undefined;
+
+  constructor(message: string, options: KeyLimitExceededOptions = {}) {
+    super(message, { statusCode: 402, ...options });
+    this.limit = options.limit;
+    this.used = options.used;
+    this.remaining = options.remaining;
+    this.resetsAt = options.resetsAt;
+  }
+}
+
+/** 403 — The request is forbidden. Inspect `code` for the reason. */
+export class PermissionDeniedError extends DeapiError {}
+
+/** 403 without a code — account suspended. */
+export class AccountSuspendedError extends PermissionDeniedError {}
+
+/** 403 `ip_not_allowed` — caller IP is outside the API key's IP allowlist. */
+export class IpNotAllowedError extends PermissionDeniedError {}
+
+/** 403 `insufficient_permissions` — the key's role cannot call this (admin-only) endpoint. */
+export class InsufficientPermissionsError extends PermissionDeniedError {}
+
+/** 404 — Resource not found. */
+export class NotFoundError extends DeapiError {}
+
+/** 413 — Uploaded payload exceeds the size limit. */
+export class PayloadTooLargeError extends DeapiError {}
+
+/** Normalize the API's `errors` field into `{ field: [messages] }`. */
+export function normalizeValidationErrors(errors: unknown): Record<string, string[]> {
+  if (errors && typeof errors === 'object' && !Array.isArray(errors)) {
+    const out: Record<string, string[]> = {};
+    for (const [k, v] of Object.entries(errors as Record<string, unknown>)) {
+      out[String(k)] = Array.isArray(v) ? v.map((m) => String(m)) : [String(v)];
+    }
+    return out;
+  }
+  if (Array.isArray(errors) && errors.length > 0) {
+    return { _: errors.map((m) => String(m)) };
+  }
+  return {};
+}
+
+export interface ValidationErrorOptions extends DeapiErrorOptions {
+  errors?: unknown;
+}
+
+/** 422 — Request validation failed. `errors` maps field name to messages. */
+export class ValidationError extends DeapiError {
+  readonly errors: Record<string, string[]>;
+
+  constructor(message: string, options: ValidationErrorOptions = {}) {
+    super(message, { statusCode: 422, ...options });
+    this.errors = normalizeValidationErrors(options.errors);
+  }
+}
+
+/** 422 `insufficient_balance` — not enough credits on the account. */
+export class InsufficientBalanceError extends ValidationError {}
+
+/** 422 `active_key_limit_reached` — would exceed the maximum number of active API keys. */
+export class ActiveKeyLimitReachedError extends ValidationError {}
+
+export interface RateLimitErrorOptions extends DeapiErrorOptions {
+  /** Seconds from the `Retry-After` header (0 when absent). */
+  retryAfter?: number;
+  /** Value of the `X-RateLimit-Type` header ('' when absent). */
+  limitType?: string;
+}
+
+/** 429 — Rate limited. `retryAfter` is in **seconds**, as sent by the server. */
+export class RateLimitError extends DeapiError {
+  readonly retryAfter: number;
+  readonly limitType: string;
+
+  constructor(message: string, options: RateLimitErrorOptions = {}) {
+    super(message, { statusCode: 429, ...options });
+    this.retryAfter = options.retryAfter ?? 0;
+    this.limitType = options.limitType ?? '';
+  }
+}
+
+/** 5xx — Server-side error. */
+export class ServerError extends DeapiError {}
+
+export interface JobTimeoutErrorOptions extends DeapiErrorOptions {
+  requestId?: string | undefined;
+}
+
+/** Polling timeout — the job did not complete within `maxWait`. It keeps running on the server. */
+export class JobTimeoutError extends DeapiError {
+  readonly requestId: string | undefined;
+
+  constructor(message: string, options: JobTimeoutErrorOptions = {}) {
+    super(message, options);
+    this.requestId = options.requestId;
+  }
+}
+
+export interface NetworkErrorOptions extends DeapiErrorOptions {
+  /** True when the connection was never established, so the request provably never reached the server. */
+  neverSent?: boolean;
+}
+
+/** Network connectivity error (DNS, refused connection, reset, timeout, ...). */
+export class NetworkError extends DeapiError {
+  readonly neverSent: boolean;
+
+  constructor(message: string, options: NetworkErrorOptions = {}) {
+    super(message, options);
+    this.neverSent = options.neverSent ?? false;
+  }
+}
+
+export interface RealtimeErrorOptions extends DeapiErrorOptions {
+  closeCode?: number | undefined;
+}
+
+/**
+ * Fatal real-time (WebSocket) failure that reconnecting cannot fix, e.g. the server rejecting
+ * the channel authorization (a `clientId` that does not belong to the API key) or closing the
+ * connection with a "do not reconnect" code. `closeCode` is the WebSocket close code, if any.
+ */
+export class RealtimeError extends DeapiError {
+  readonly closeCode: number | undefined;
+
+  constructor(message: string, options: RealtimeErrorOptions = {}) {
+    super(message, options);
+    this.closeCode = options.closeCode;
+  }
+}

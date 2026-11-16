@@ -1,0 +1,204 @@
+import { JobStatus } from './enums.js';
+import { isPlainObject, toNumber } from '../utils.js';
+
+export interface JobSubmission {
+  request_id: string;
+}
+
+/** What the inline prompt booster did to the prompt (present only once the boost ran). */
+export interface PromptBoost {
+  prompt?: string | null;
+  prompt_original?: string | null;
+  negative_prompt?: string | null;
+  negative_prompt_original?: string | null;
+  [key: string]: unknown;
+}
+
+/** The status (and, when finished, the result) of a job: `GET /jobs/{request_id}`. */
+export interface JobResult {
+  status: JobStatus | (string & {});
+  preview?: string | null;
+  result_url?: string | null;
+  results_alt_formats?: Record<string, unknown> | null;
+  result?: string | null;
+  /** Percentage 0–100. */
+  progress?: number | null;
+  // Failure surface (all null unless the job failed)
+  /** `WORKER_TIMEOUT` | `WORKER_ERROR` | `PROCESSING_ERROR` */
+  error_code?: string | null;
+  error_reason?: string | null;
+  retryable?: boolean | null;
+  refunded?: boolean | null;
+  failed_at?: string | null;
+  /** Actual cost, e.g. `{ amount: 0.01, is_estimated: false }`. */
+  price?: Record<string, unknown> | number | null;
+  metadata?: Record<string, unknown> | null;
+  prompt_boosted?: boolean | null;
+  prompt_boost?: PromptBoost | null;
+  /** Not in the v2 spec (current responses omit it); kept for compatibility. */
+  reference_labels?: unknown;
+  [key: string]: unknown;
+}
+
+/**
+ * A real-time job status update delivered over WebSocket (`request.status.updated`).
+ * `status` is `processing` (repeated while `progress` grows) or `done`; failed jobs are usually
+ * not announced over WebSocket. `progress` is a percentage (0–100).
+ */
+export interface JobStatusEvent {
+  request_id: string;
+  status: JobStatus | (string & {});
+  progress?: number | null;
+  preview?: string | null;
+  result_url?: string | null;
+  [key: string]: unknown;
+}
+
+/** A price quote. `price` may be absent when `estimate_basis` is `"unavailable"`. */
+export interface PriceResult {
+  price?: number | null;
+  is_estimated?: boolean | null;
+  /** `request_params` | `model_history` | `model_default` | `unavailable` (only on estimated quotes). */
+  estimate_basis?: string | null;
+  [key: string]: unknown;
+}
+
+export interface Balance {
+  balance: number;
+  [key: string]: unknown;
+}
+
+export interface PaginationLinks {
+  first?: string | null;
+  last?: string | null;
+  prev?: string | null;
+  next?: string | null;
+  [key: string]: unknown;
+}
+
+export interface PaginationMeta {
+  current_page?: number | null;
+  from?: number | null;
+  last_page?: number | null;
+  per_page?: number | null;
+  to?: number | null;
+  total?: number | null;
+  path?: string | null;
+  links?: Array<Record<string, unknown>> | null;
+  [key: string]: unknown;
+}
+
+/** A model from the catalogue (`GET /models`). */
+export interface ModelInfo {
+  name: string;
+  slug: string;
+  inference_types: string[];
+  /** `standard_model` | `test_model` */
+  status?: string | null;
+  tags: string[];
+  info?: Record<string, unknown> | null;
+  loras?: Array<Record<string, unknown>> | null;
+  languages?: Array<Record<string, unknown>> | null;
+  /** `info.limits` (resolution, duration, steps, ...) or `{}`. Non-enumerable, computed. */
+  readonly limits: Record<string, unknown>;
+  /** `info.features` (feature flags such as `supports_steps`) or `{}`. Non-enumerable, computed. */
+  readonly features: Record<string, unknown>;
+  /** `info.defaults` (default parameter values) or `{}`. Non-enumerable, computed. */
+  readonly defaults: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface ModelsResponse {
+  data: ModelInfo[];
+  links?: PaginationLinks | null;
+  meta?: PaginationMeta | null;
+  [key: string]: unknown;
+}
+
+// ---------------------------------------------------------------------------
+// Parsers: light runtime validation of API responses (the TS counterpart of the pydantic models).
+// ---------------------------------------------------------------------------
+
+function asRecord(value: unknown, what: string): Record<string, unknown> {
+  if (!isPlainObject(value)) {
+    throw new TypeError(`Invalid ${what}: expected an object, got ${value === null ? 'null' : typeof value}`);
+  }
+  return value;
+}
+
+export function parseJobResult(value: unknown): JobResult {
+  const obj = asRecord(value, 'job result');
+  if (typeof obj.status !== 'string') throw new TypeError('Invalid job result: missing status');
+  const progress = obj.progress === undefined ? 0 : obj.progress === null ? null : (toNumber(obj.progress) ?? null);
+  return { ...obj, status: obj.status, progress } as JobResult;
+}
+
+export function parseJobStatusEvent(value: unknown): JobStatusEvent {
+  const obj = asRecord(value, 'job status event');
+  const requestId = obj.request_id;
+  if (typeof requestId !== 'string' && typeof requestId !== 'number') {
+    throw new TypeError('Invalid job status event: missing request_id');
+  }
+  if (typeof obj.status !== 'string') throw new TypeError('Invalid job status event: missing status');
+  let progress: number | null | undefined;
+  if (obj.progress === undefined) progress = undefined;
+  else if (obj.progress === null) progress = null;
+  else progress = toNumber(obj.progress) ?? null;
+  const out: JobStatusEvent = { ...obj, request_id: String(requestId), status: obj.status };
+  if (progress !== undefined) out.progress = progress;
+  return out;
+}
+
+export function parsePriceResult(value: unknown): PriceResult {
+  const obj = asRecord(value, 'price result');
+  const out: PriceResult = { ...obj };
+  if (obj.price !== undefined && obj.price !== null) out.price = toNumber(obj.price) ?? null;
+  return out;
+}
+
+export function parseBalance(value: unknown): Balance {
+  const obj = asRecord(value, 'balance');
+  const balance = toNumber(obj.balance);
+  if (balance === undefined) throw new TypeError('Invalid balance: missing balance');
+  return { ...obj, balance };
+}
+
+function section(info: Record<string, unknown> | null | undefined, key: string): Record<string, unknown> {
+  const s = info?.[key];
+  return isPlainObject(s) ? s : {};
+}
+
+export function parseModelInfo(value: unknown): ModelInfo {
+  const obj = asRecord(value, 'model');
+  if (typeof obj.slug !== 'string') throw new TypeError('Invalid model: missing slug');
+  let info = obj.info;
+  // PHP/Laravel returns empty objects as [] instead of {}.
+  if (Array.isArray(info)) info = info.length === 0 ? {} : null;
+  if (info !== undefined && info !== null && !isPlainObject(info)) info = null;
+  const model = {
+    ...obj,
+    name: typeof obj.name === 'string' ? obj.name : obj.slug,
+    slug: obj.slug,
+    inference_types: Array.isArray(obj.inference_types) ? obj.inference_types.map(String) : [],
+    tags: Array.isArray(obj.tags) ? obj.tags.map(String) : [],
+    info: info as Record<string, unknown> | null | undefined,
+  } as Record<string, unknown>;
+  Object.defineProperties(model, {
+    limits: { get: () => section(model.info as Record<string, unknown> | null, 'limits'), enumerable: false },
+    features: { get: () => section(model.info as Record<string, unknown> | null, 'features'), enumerable: false },
+    defaults: { get: () => section(model.info as Record<string, unknown> | null, 'defaults'), enumerable: false },
+  });
+  return model as unknown as ModelInfo;
+}
+
+export function parseModelsResponse(value: unknown): ModelsResponse {
+  const obj = asRecord(value, 'models response');
+  const data = Array.isArray(obj.data) ? obj.data.map(parseModelInfo) : [];
+  // PHP may send [] for empty objects; anything non-object is dropped.
+  return {
+    ...obj,
+    data,
+    links: isPlainObject(obj.links) ? (obj.links as PaginationLinks) : null,
+    meta: isPlainObject(obj.meta) ? (obj.meta as PaginationMeta) : null,
+  };
+}
