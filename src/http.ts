@@ -207,9 +207,11 @@ export class HttpClient {
     this.onResponse = options.onResponse;
     const f = options.fetch ?? (globalThis.fetch as FetchLike | undefined);
     if (typeof f !== 'function') {
-      throw new Error('No fetch implementation found. Use Node.js >= 18 or pass `fetch` in the client options.');
+      throw new Error('No fetch implementation found. Use Node.js >= 20.16 or pass `fetch` in the client options.');
     }
-    this.fetchImpl = f;
+    // Call fetch as a plain function, never as a method of this client: browsers throw
+    // "Illegal invocation" when window.fetch runs with a foreign `this`.
+    this.fetchImpl = (input, init) => f(input, init);
   }
 
   /** Resolve an operation name (see `ENDPOINTS`) or a relative path to a full URL. */
