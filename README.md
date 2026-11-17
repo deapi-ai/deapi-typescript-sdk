@@ -18,6 +18,7 @@ with JavaScript idioms where they differ (see [Differences from the Python SDK](
 - [Configuration](#configuration)
 - [Usage](#usage)
 - [Jobs and polling](#jobs-and-polling)
+- [Downloading results](#downloading-results)
 - [Real-time updates (WebSocket)](#real-time-updates-websocket)
 - [Webhooks](#webhooks)
 - [Error handling](#error-handling)
@@ -467,6 +468,50 @@ try {
 }
 ```
 
+## Downloading results
+
+A finished job's file lives at `result.result_url` (alternative renditions in
+`result.results_alt_formats`). Download it through the client, so the request uses your `fetch`
+(proxy, agent, logging) and the SDK's rules: a plain GET that follows redirects, **never sends the
+API key or `defaultHeaders`** to the storage host, accepts only `http(s)` URLs (`TypeError`
+otherwise), throws `DeapiError` for HTTP >= 400 and `NetworkError` for network failures or
+timeouts. Every method takes per-call `{ timeout, signal }`.
+
+```ts
+import { writeFile } from 'node:fs/promises';
+
+const result = await job.wait();
+if (result.status === 'done' && result.result_url) {
+  const { data, contentType, size } = await client.download(result.result_url); // Uint8Array
+  await writeFile('out.png', data);
+
+  const text = await client.downloadText(result.result_url, { timeout: 60_000 });
+}
+```
+
+For large files (videos), `client.downloadStream()` returns the storage `Response` with the body
+unread; the timeout covers only the wait for the response headers, and `signal` still cancels the
+body. It may forward `Range`, `If-Range`, `If-None-Match` and `If-Modified-Since` (any other header
+throws `TypeError`), so a proxy can serve byte ranges; `206` and `304` are returned as-is.
+
+```ts
+// e.g. inside a route handler of your own server
+const upstream = await client.downloadStream(result.result_url!, {
+  headers: request.headers.has('range') ? { Range: request.headers.get('range')! } : {},
+  signal: request.signal,
+});
+return new Response(upstream.body, {
+  status: upstream.status,
+  headers: {
+    'Content-Type': upstream.headers.get('content-type') ?? 'application/octet-stream',
+    ...(upstream.headers.has('content-range') ? { 'Content-Range': upstream.headers.get('content-range')! } : {}),
+  },
+});
+```
+
+The Python SDK has no public download API; `getTranscript()` and `getDescription()` use the same
+download path internally.
+
 ## Real-time updates (WebSocket)
 
 Instead of polling, follow your jobs live over one WebSocket connection. Open it **before**
@@ -903,6 +948,7 @@ are kept (types include an index signature), so a new API field is usable before
 | `from_=` (usage reports) | `from` |
 | `e.status_code`, `e.retry_after`, `e.resets_at` | `err.statusCode`, `err.retryAfter`, `err.resetsAt` |
 | `http_client=httpx.Client(...)` | `fetch: myFetch` |
+| no public download helper | `client.download()` / `downloadText()` / `downloadStream()` for `result_url` |
 | `api_key=""` falls back to `DEAPI_API_KEY` | an explicitly passed empty / blank / `null` `apiKey` throws (an omitted one still uses `DEAPI_API_KEY`), so a missing per-user key never becomes the server's own key |
 | `with client.realtime(...) as rt` | `await rt.connect()` ... `await rt.close()` |
 | `pip install "deapi-sdk[ws]"` | global `WebSocket` (Node.js 22+) or `ws` |

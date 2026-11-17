@@ -1,5 +1,12 @@
 import { resolveConfig, type ClientConfig, type ClientOptions } from './config.js';
 import { HttpClient, type RequestCallOptions } from './http.js';
+import {
+  downloadResult,
+  downloadStream,
+  downloadText,
+  type DownloadResult,
+  type DownloadStreamOptions,
+} from './download.js';
 import { Jobs } from './polling.js';
 import { Realtime, type RealtimeOptions } from './realtime/index.js';
 import { AccountResource } from './resources/account.js';
@@ -73,6 +80,33 @@ export class DeapiClient {
   async balance(options: RequestCallOptions = {}): Promise<Balance> {
     const resp = await this.http.get(this.http.resolveEndpoint('balance'), options);
     return parseBalance(unwrapData(resp));
+  }
+
+  /**
+   * Download a job result (e.g. `result.result_url`) into memory.
+   *
+   * A plain GET through the client's `fetch`: the API key and `defaultHeaders` are never sent to
+   * the storage host, redirects are followed, only http(s) URLs are accepted (`TypeError`
+   * otherwise). HTTP >= 400 throws `DeapiError`; network failures and timeouts throw `NetworkError`.
+   */
+  download(url: string | URL, options: RequestCallOptions = {}): Promise<DownloadResult> {
+    return downloadResult(this.http, url, options);
+  }
+
+  /** Download a job result as text (same rules as {@link download}). */
+  downloadText(url: string | URL, options: RequestCallOptions = {}): Promise<string> {
+    return downloadText(this.http, url, options);
+  }
+
+  /**
+   * Start downloading a job result and return the storage `Response` with its body unread, to
+   * stream large files (same rules as {@link download}). A status >= 400 throws `DeapiError`;
+   * `206` / `304` are returned. `options.headers` may only carry `Range`, `If-Range`,
+   * `If-None-Match` and `If-Modified-Since` (so a proxy can forward byte ranges); any other header
+   * throws `TypeError`. The timeout covers the wait for the response headers only.
+   */
+  downloadStream(url: string | URL, options: DownloadStreamOptions = {}): Promise<Response> {
+    return downloadStream(this.http, url, options);
   }
 
   /**

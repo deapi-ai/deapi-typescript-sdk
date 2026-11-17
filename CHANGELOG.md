@@ -37,6 +37,13 @@ with Python SDK 0.5.2 (deAPI API v2).
 - File inputs as `Blob`/`File`, `Uint8Array`/`Buffer`, `ArrayBuffer`, `{ data, filename }` or
   `fileFromPath()`. A bare string is never read as a path.
 - `client.http` for calling endpoints the SDK does not wrap yet.
+- Result downloads through the client (not in the Python SDK): `client.download(url)` (bytes,
+  `contentType`, `size`), `client.downloadText(url)` and `client.downloadStream(url)` (the storage
+  `Response` with its body unread, for streaming large files; `Range`, `If-Range`, `If-None-Match`
+  and `If-Modified-Since` may be forwarded, so a `206` / `304` passes through). They use the
+  client's `fetch`, follow redirects, accept only http(s) URLs, never send the API key or
+  `defaultHeaders` to the storage host, throw `DeapiError` for HTTP >= 400 and take per-call
+  `{ timeout, signal }`.
 - `parseTranscript()` / `getTranscript()` keep unknown top-level fields of a JSON transcript (such
   as `language_probability`); the Python SDK drops them.
 - `VideoEvent.merged` is typed `boolean | number | null`: the parser accepts a boolean flag or a

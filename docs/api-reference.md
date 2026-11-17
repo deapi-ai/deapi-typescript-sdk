@@ -21,6 +21,7 @@ Install: `npm install deapi-sdk`.
 - [Resource: account](#resource-account)
 - [Resource: keys](#resource-keys)
 - [Job polling](#job-polling)
+- [Result downloads](#result-downloads)
 - [Realtime (WebSocket)](#realtime-websocket)
 - [Types](#types)
 - [Errors](#errors)
@@ -577,6 +578,38 @@ interface WaitOptions {
 `wait()` resolves when the job is `done` **or** `error`; a failed job is not thrown, check
 `result.status`. A timeout or abort does not cancel the job on the server: resume with
 `client.jobs.get(requestId).wait()`.
+
+---
+
+## Result downloads
+
+Download a finished job's file (`result.result_url`, or a URL from `result.results_alt_formats`).
+Not part of the Python SDK.
+
+| Method | Returns |
+|--------|---------|
+| `client.download(url, options?)` | `Promise<DownloadResult>`: `{ data: Uint8Array; contentType: string \| null; size: number }` |
+| `client.downloadText(url, options?)` | `Promise<string>` |
+| `client.downloadStream(url, options?)` | `Promise<Response>` with the body unread |
+
+`url` is a `string` or `URL`; only `http:` / `https:` are accepted (`TypeError` otherwise, before
+any request). `options` is `{ timeout?, signal? }` (`RequestCallOptions`); `downloadStream` also
+takes `headers?: Record<string, string>`, restricted to `DOWNLOAD_STREAM_HEADERS` (`Range`,
+`If-Range`, `If-None-Match`, `If-Modified-Since`, case-insensitive; anything else throws
+`TypeError`).
+
+Rules:
+
+- A plain `GET` through the client's `fetch`, redirects followed. Neither the `Authorization`
+  header nor `defaultHeaders` is sent: the API key never reaches a storage host.
+- HTTP >= 400 throws `DeapiError` with `statusCode` and the response `headers` (never an
+  API-key error such as `AuthenticationError`). `206` and `304` are not errors (`downloadStream`).
+- Transport failures and timeouts throw `NetworkError`; downloads are not retried. A caller abort
+  rejects with the signal's reason.
+- `download` / `downloadText`: the timeout covers the whole transfer. `downloadStream`: the timeout
+  covers the wait for the response headers only; `signal` keeps controlling the body.
+
+`checkDownloadUrl(url)` validates a URL by the same rule and returns it normalised.
 
 ---
 

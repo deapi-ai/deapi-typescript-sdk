@@ -4,6 +4,8 @@
 export { DeapiClient } from './client.js';
 export type { ClientOptions, ClientConfig, FetchLike, Logger, ResponseHook, ResponseInfo } from './config.js';
 export { HttpClient, UPLOAD_MIN_BYTES_PER_SEC, normalizeFilePart, parseRetryAfter } from './http.js';
+export { DOWNLOAD_STREAM_HEADERS, checkDownloadUrl } from './download.js';
+export type { DownloadResult, DownloadStreamOptions } from './download.js';
 export type { RequestCallOptions, RequestOptions, RequestFiles, FilePart, FileTuple, FormValue, QueryValue } from './http.js';
 export { API_PREFIX, API_VERSION, DEFAULT_BASE_URL, ENDPOINTS } from './constants.js';
 export type { Operation } from './constants.js';
