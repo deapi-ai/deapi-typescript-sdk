@@ -117,6 +117,41 @@ describe('parseTranscript', () => {
     expect(t.ts_level).toBeNull();
     expect(t.diarization_available).toBeNull();
   });
+
+  it('keeps unknown top-level fields (an improvement over the Python SDK)', () => {
+    const t = parseTranscript(JSON.stringify({ ...CT2_JSON, language_probability: 0.97, duration: 2.0 }));
+    expect(t.language_probability).toBe(0.97);
+    expect(t.duration).toBe(2);
+    expect(t.format).toBe('json');
+    expect(t.segments).toHaveLength(2);
+    expect(parseTranscript({ text: 'x', language_probability: 0.5 }).language_probability).toBe(0.5);
+  });
+
+  it('never lets unknown fields override the parsed known fields', () => {
+    const doc = {
+      text: 'x',
+      format: 'srt',
+      raw: 'spoofed',
+      language: 5,
+      ts_level: ['word'],
+      diarization_available: 'yes',
+      segments: ['oops', { text: 'ok', start: '1.5' }],
+    };
+    const raw = JSON.stringify(doc);
+    const t = parseTranscript(raw);
+    expect(t.format).toBe('json');
+    expect(t.raw).toBe(raw);
+    expect(t.language).toBeNull();
+    expect(t.ts_level).toBeNull();
+    expect(t.diarization_available).toBeNull();
+    expect(t.segments).toEqual([{ text: 'ok', start: 1.5, end: null, speaker: null, words: null }]);
+  });
+
+  it('has no extra fields for a plain-text result', () => {
+    expect(Object.keys(parseTranscript('plain words')).sort()).toEqual(
+      ['diarization_available', 'format', 'language', 'raw', 'segments', 'text', 'ts_level'],
+    );
+  });
 });
 
 describe('segment / word validation', () => {

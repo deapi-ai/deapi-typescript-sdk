@@ -325,6 +325,16 @@ const description = await client.video.getDescription(result: JobResult | string
 `VideoDescription` has `events`, `scenes` and `meta`. `getDescription()` uses the inline result
 when present (or the raw JSON string you pass), else downloads `result_url` without the API key.
 
+```ts
+interface VideoEvent {
+  start: number;                          // seconds
+  end: number;                            // seconds
+  description: string;
+  merged?: boolean | number | null;       // boolean flag or count of merged events, as sent by the API
+  edge_distance?: number | null;
+}
+```
+
 ### `upscale()` / `upscalePrice()`
 
 ```ts

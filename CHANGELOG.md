@@ -37,4 +37,10 @@ with Python SDK 0.5.2 (deAPI API v2).
 - File inputs as `Blob`/`File`, `Uint8Array`/`Buffer`, `ArrayBuffer`, `{ data, filename }` or
   `fileFromPath()`. A bare string is never read as a path.
 - `client.http` for calling endpoints the SDK does not wrap yet.
+- `parseTranscript()` / `getTranscript()` keep unknown top-level fields of a JSON transcript (such
+  as `language_probability`); the Python SDK drops them.
+- `VideoEvent.merged` is typed `boolean | number | null`: the parser accepts a boolean flag or a
+  non-negative count of merged events (numeric strings become numbers; the lax boolean words such
+  as `'true'` / `'no'` still become booleans), as the API spec does not define the field. This is
+  more lenient than the Python SDK, which only accepts a boolean.
 - Dual ESM + CommonJS build with type declarations; zero runtime dependencies; Node.js 20+.

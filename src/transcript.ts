@@ -41,6 +41,9 @@ export interface TranscriptSegment {
  *
  * `format` is `"json"` for a structured document and `"text"` for plain text (`segments` is then
  * empty and `language` / `ts_level` are `null`). `raw` is always the untouched result string.
+ *
+ * Unknown top-level fields of a JSON document (e.g. `language_probability`) are kept; they never
+ * override the fields above. (The Python SDK drops them.)
  */
 export interface Transcript {
   text: string;
@@ -50,6 +53,7 @@ export interface Transcript {
   diarization_available: boolean | null;
   segments: TranscriptSegment[];
   raw: string;
+  [key: string]: unknown;
 }
 
 const FLOAT_RE = /^[+-]?(\d+(_\d+)*\.?(\d+(_\d+)*)?|\.\d+(_\d+)*)([eE][+-]?\d+)?$/;
@@ -184,6 +188,7 @@ export function parseTranscript(
 
   const { language, ts_level: tsLevel, diarization_available: diarization } = doc;
   return {
+    ...doc, // unknown top-level fields; the parsed known fields below take precedence
     text: doc.text as string,
     format: 'json',
     language: typeof language === 'string' ? language : null,

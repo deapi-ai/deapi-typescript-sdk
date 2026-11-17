@@ -41,6 +41,33 @@ describe('parseVideoDescription', () => {
     expect(parsed.events[0]).toEqual({ start: 1.5, end: 3, description: 'd', merged: true, edge_distance: 0.2, score: 9 });
   });
 
+  it('accepts merged as a boolean flag or a count', () => {
+    const merged = (value: unknown) =>
+      parseVideoDescription({ events: [{ start: 0, end: 1, description: 'd', merged: value }] }).events[0]!.merged;
+    expect(merged(true)).toBe(true);
+    expect(merged(false)).toBe(false);
+    expect(merged(1)).toBe(1);
+    expect(merged(3)).toBe(3);
+    expect(merged('2')).toBe(2);
+    expect(merged(null)).toBeNull();
+    expect(merged('0')).toBe(0);
+  });
+
+  it.each([
+    ['true', true], ['TRUE', true], ['yes', true], ['on', true], ['t', true], ['Y', true],
+    ['false', false], ['No', false], ['off', false], ['f', false], ['n', false],
+  ])('accepts the boolean word merged = %j', (value, expected) => {
+    expect(
+      parseVideoDescription({ events: [{ start: 0, end: 1, description: 'd', merged: value }] }).events[0]!.merged,
+    ).toBe(expected);
+  });
+
+  it.each([['maybe'], [-1], ['-1'], [Number.NaN], [{}], [[]], ['']])('rejects merged = %j', (value) => {
+    expect(() =>
+      parseVideoDescription({ events: [{ start: 0, end: 1, description: 'd', merged: value }] }),
+    ).toThrow("'merged' must be a boolean or a non-negative number");
+  });
+
   it('rejects invalid events', () => {
     expect(() => parseVideoDescription({ events: [{ end: 1, description: 'd' }] })).toThrow(TypeError);
     expect(() => parseVideoDescription({ events: [{ start: 0, end: 1 }] })).toThrow(TypeError);

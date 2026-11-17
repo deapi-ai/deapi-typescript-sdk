@@ -62,7 +62,12 @@ export interface VideoEvent {
   /** End of the event, in seconds. */
   end: number;
   description: string;
-  merged?: boolean | null;
+  /**
+   * Boolean flag or count of merged events, as sent by the API (the spec does not define it).
+   * Kept as received; a numeric string becomes a number and a boolean word (`'true'`, `'no'`, ...)
+   * a boolean.
+   */
+  merged?: boolean | number | null;
   edge_distance?: number | null;
   [key: string]: unknown;
 }
@@ -81,18 +86,23 @@ function laxFloat(value: unknown): number | undefined {
   return toNumber(value);
 }
 
-const TRUE_STRINGS = new Set(['1', 'on', 't', 'true', 'y', 'yes']);
-const FALSE_STRINGS = new Set(['0', 'off', 'f', 'false', 'n', 'no']);
+const TRUE_STRINGS = new Set(['true', 'yes', 'on', 't', 'y']);
+const FALSE_STRINGS = new Set(['false', 'no', 'off', 'f', 'n']);
 
-/** Lenient bool (pydantic lax mode): booleans, 0/1 and the usual true/false strings. */
-function laxBool(value: unknown): boolean | undefined {
+/**
+ * `merged`: a boolean flag or a non-negative count of merged events. A superset of the Python SDK
+ * (`bool | None`, pydantic lax mode): numeric strings become numbers, and the lax boolean words
+ * (`true`/`false`, `yes`/`no`, `on`/`off`, `t`/`f`, `y`/`n`, any case) become booleans.
+ */
+function parseMerged(value: unknown): boolean | number | undefined {
   if (typeof value === 'boolean') return value;
-  if (value === 0 || value === 1) return value === 1;
-  if (typeof value === 'string') {
-    const s = value.trim().toLowerCase();
-    if (TRUE_STRINGS.has(s)) return true;
-    if (FALSE_STRINGS.has(s)) return false;
-  }
+  if (typeof value === 'number') return Number.isFinite(value) && value >= 0 ? value : undefined;
+  if (typeof value !== 'string') return undefined;
+  const n = toNumber(value);
+  if (n !== undefined) return n >= 0 ? n : undefined;
+  const word = value.trim().toLowerCase();
+  if (TRUE_STRINGS.has(word)) return true;
+  if (FALSE_STRINGS.has(word)) return false;
   return undefined;
 }
 
@@ -108,8 +118,10 @@ function parseVideoEvent(value: unknown, index: number): VideoEvent {
   }
   const out: VideoEvent = { ...value, start, end, description: value.description };
   if (value.merged !== undefined && value.merged !== null) {
-    const merged = laxBool(value.merged);
-    if (merged === undefined) throw new TypeError(`Invalid ${where}: 'merged' must be a boolean`);
+    const merged = parseMerged(value.merged);
+    if (merged === undefined) {
+      throw new TypeError(`Invalid ${where}: 'merged' must be a boolean or a non-negative number`);
+    }
     out.merged = merged;
   }
   if (value.edge_distance !== undefined && value.edge_distance !== null) {
