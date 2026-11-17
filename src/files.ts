@@ -7,6 +7,8 @@
  * `Blob` / `File`, a `Uint8Array` / Node `Buffer`, an `ArrayBuffer`, or a {@link FileData} object.
  */
 
+import { getBuiltinModule } from './runtime.js';
+
 /** Raw bytes accepted as file content. */
 export type BinaryData = Blob | Uint8Array | ArrayBuffer;
 
@@ -149,8 +151,9 @@ export function normalizeFiles(files: FileInput | FileInput[], paramName = 'file
 }
 
 /**
- * Read a local file (Node.js only) into a {@link FileData} with its filename and guessed content type.
- * This is the explicit, opt-in way to upload a file from disk.
+ * Read a local file into a {@link FileData} with its filename and guessed content type. This is the
+ * explicit, opt-in way to upload a file from disk. Needs a server runtime with Node.js's fs module
+ * (Node.js 20.16+, Bun, Deno); in a browser or edge worker it throws, pass a `File` / `Blob` there.
  *
  * @example
  * const job = await client.images.upscale({ image: await fileFromPath('photo.jpg'), model: 'RealESRGAN_x4' });
@@ -159,7 +162,14 @@ export async function fileFromPath(
   path: string,
   options: { filename?: string; contentType?: string } = {},
 ): Promise<FileData> {
-  const fs = await import('node:fs/promises');
+  // Loaded at run time (no static import), so the package bundles cleanly for browsers and workers.
+  const fs = getBuiltinModule<{ readFile(path: string): Promise<Uint8Array> }>('fs/promises');
+  if (!fs) {
+    throw new Error(
+      'fileFromPath() needs a filesystem (Node.js 20.16+, Bun or Deno) and is not available in this ' +
+        'runtime. In a browser or edge worker pass a File / Blob (e.g. from an <input type="file">) instead.',
+    );
+  }
   const buf = await fs.readFile(path);
   const filename = options.filename ?? basename(path);
   return {

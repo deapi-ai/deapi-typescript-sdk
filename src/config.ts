@@ -1,4 +1,5 @@
 import { API_PREFIX, API_VERSION, DEFAULT_BASE_URL } from './constants.js';
+import { isBrowserLike } from './runtime.js';
 import { VERSION } from './version.js';
 
 export const DEFAULT_TIMEOUT_MS = 30_000;
@@ -75,6 +76,12 @@ export interface ClientOptions {
    * downloads). Never receives request headers. A throwing hook is logged and ignored.
    */
   onResponse?: ResponseHook | undefined;
+  /**
+   * Allow the client in a browser or web worker. Off by default: there the API key is visible to
+   * anyone who can open DevTools. Only enable it when the end user supplies their own key (BYOK)
+   * or for a local tool. Environment variables are never read in the browser.
+   */
+  dangerouslyAllowBrowser?: boolean | undefined;
 }
 
 /** Resolved, immutable client configuration. */
@@ -89,6 +96,11 @@ export interface ClientConfig {
   readonly maxRetryAfter: number;
   readonly userAgent: string;
   readonly defaultHeaders: Readonly<Record<string, string>>;
+  /**
+   * Running in a browser or web worker: the `User-Agent` header is not sent (it would break the
+   * API's CORS preflight) and environment variables are not read.
+   */
+  readonly browserLike: boolean;
 }
 
 const FALSE_VALUES = new Set(['0', 'false', 'no', 'off']);
@@ -99,8 +111,12 @@ export function parseFlag(raw: string | undefined | null, defaultValue = true): 
   return !FALSE_VALUES.has(raw.trim().toLowerCase());
 }
 
-/** Read an environment variable when running where `process.env` exists (Node, Bun, Deno compat). */
+/**
+ * Read an environment variable when running where `process.env` exists (Node, Bun, Deno compat).
+ * Always `undefined` in a browser or web worker (a bundler's `process.env` shim is ignored).
+ */
 export function readEnv(name: string): string | undefined {
+  if (isBrowserLike()) return undefined;
   const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
   const value = proc?.env?.[name];
   return value === undefined || value === '' ? undefined : value;
@@ -158,6 +174,16 @@ export function checkBaseUrl(value: string): string {
  * property, so it does not show up when the config (or the client) is logged or serialised.
  */
 export function resolveConfig(options: ClientOptions = {}): ClientConfig {
+  const browserLike = isBrowserLike();
+  if (browserLike && options.dangerouslyAllowBrowser !== true) {
+    throw new Error(
+      'DeapiClient refuses to run in a browser-like environment: an API key in frontend code is ' +
+        'visible to anyone who can open DevTools. This is only acceptable when the end user supplies ' +
+        'their own key (bring your own key) or for a local tool; then pass ' +
+        '`new DeapiClient({ apiKey, dangerouslyAllowBrowser: true })`. Otherwise call the API from ' +
+        'your server.',
+    );
+  }
   let apiKey: string;
   if (options.apiKey !== undefined) {
     apiKey = typeof options.apiKey === 'string' ? options.apiKey.trim() : '';
@@ -186,6 +212,7 @@ export function resolveConfig(options: ClientOptions = {}): ClientConfig {
     maxRetryAfter: checkNonNegative('maxRetryAfter', options.maxRetryAfter ?? DEFAULT_MAX_RETRY_AFTER_MS),
     userAgent: `deapi-sdk-ts/${VERSION}`,
     defaultHeaders: Object.freeze({ ...(options.defaultHeaders ?? {}) }),
+    browserLike,
   };
   Object.defineProperty(config, 'apiKey', { value: apiKey, enumerable: false, writable: false });
   return Object.freeze(config) as ClientConfig;

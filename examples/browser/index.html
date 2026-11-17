@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Do not send the page URL to other origins; the key is never in the URL anyway. -->
+    <meta name="referrer" content="no-referrer" />
+    <title>deapi-sdk browser example (bring your own key)</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font-family: system-ui, sans-serif;
+      }
+      body {
+        max-width: 760px;
+        margin: 2rem auto;
+        padding: 0 1rem;
+        line-height: 1.45;
+      }
+      fieldset {
+        margin: 1rem 0;
+        border-radius: 8px;
+      }
+      label {
+        display: block;
+        margin: 0.5rem 0 0.2rem;
+        font-weight: 600;
+      }
+      input,
+      select,
+      textarea,
+      button {
+        font: inherit;
+        padding: 0.4rem 0.5rem;
+      }
+      input,
+      select,
+      textarea {
+        width: 100%;
+        box-sizing: border-box;
+      }
+      button {
+        margin: 0.6rem 0.4rem 0 0;
+        cursor: pointer;
+      }
+      .note {
+        font-size: 0.9em;
+        opacity: 0.8;
+      }
+      .warning {
+        padding: 0.6rem 0.8rem;
+        border-left: 4px solid #d97706;
+        background: color-mix(in srgb, #d97706 12%, transparent);
+      }
+      #log {
+        white-space: pre-wrap;
+        font-family: ui-monospace, monospace;
+        font-size: 0.85em;
+        max-height: 14rem;
+        overflow: auto;
+        padding: 0.5rem;
+        border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+        border-radius: 6px;
+      }
+      progress {
+        width: 100%;
+      }
+      #result img {
+        max-width: 100%;
+        border-radius: 8px;
+        margin-top: 0.5rem;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>deapi-sdk in the browser</h1>
+    <p class="warning">
+      <strong>Bring your own key.</strong> This page talks to the DeAPI API directly from your
+      browser with <em>your</em> API key. The key is kept only in this tab's memory: it is not
+      stored, logged or put in the URL, and it is gone when you reload or press "Forget key". Never
+      ship your own key inside a public web app: anyone can read it with DevTools.
+    </p>
+
+    <fieldset>
+      <legend>Credentials</legend>
+      <label for="apiKey">API key</label>
+      <input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-dp-..." />
+      <label for="clientId">Client ID (optional, enables real-time progress)</label>
+      <input id="clientId" type="text" autocomplete="off" spellcheck="false" placeholder="shown in your deAPI dashboard" />
+      <button id="forget" type="button">Forget key</button>
+    </fieldset>
+
+    <fieldset>
+      <legend>Models</legend>
+      <button id="listModels" type="button">List text-to-image models</button>
+      <label for="model">Model</label>
+      <select id="model"><option value="">(list the models first)</option></select>
+    </fieldset>
+
+    <fieldset>
+      <legend>Generate an image</legend>
+      <label for="prompt">Prompt</label>
+      <textarea id="prompt" rows="2">a lighthouse on a cliff at dusk, oil painting</textarea>
+      <button id="price" type="button">Price quote</button>
+      <button id="generate" type="button">Generate image</button>
+      <button id="cancel" type="button" disabled>Cancel waiting</button>
+      <progress id="progress" max="100" value="0" hidden></progress>
+      <div id="result"></div>
+    </fieldset>
+
+    <h2>Log</h2>
+    <div id="log" aria-live="polite"></div>
+    <p class="note">
+      Build the SDK first (<code>npm run build</code>), then serve the repository root over HTTP, e.g.
+      <code>python3 -m http.server 8080</code>, and open
+      <code>http://localhost:8080/examples/browser/</code>.
+    </p>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

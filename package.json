@@ -1,7 +1,7 @@
 {
   "name": "deapi-sdk",
   "version": "0.1.0",
-  "description": "Official TypeScript / Node.js SDK for DeAPI — distributed AI inference platform",
+  "description": "Official TypeScript / JavaScript SDK for DeAPI (distributed AI inference) for Node.js, Deno, Bun, edge runtimes and browsers",
   "license": "MIT",
   "author": "DeAPI Team",
   "homepage": "https://deapi.ai",
@@ -21,7 +21,12 @@
     "whisper",
     "tts",
     "text-to-image",
-    "text-to-video"
+    "text-to-video",
+    "browser",
+    "deno",
+    "bun",
+    "edge",
+    "cloudflare-workers"
   ],
   "type": "module",
   "main": "./dist/index.cjs",
@@ -36,7 +41,8 @@
       "require": {
         "types": "./dist/index.d.cts",
         "default": "./dist/index.cjs"
-      }
+      },
+      "default": "./dist/index.js"
     },
     "./package.json": "./package.json"
   },
@@ -48,7 +54,7 @@
   ],
   "sideEffects": false,
   "engines": {
-    "node": ">=20"
+    "node": ">=20.16"
   },
   "scripts": {
     "build": "tsup",
@@ -57,7 +63,8 @@
     "test:watch": "vitest",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "check:package": "publint && attw --pack .",
-    "prepublishOnly": "npm run leak-check:all && npm run typecheck && npm test && npm run build && npm run leak-check:pack",
+    "check:runtime": "node scripts/check-runtime.mjs",
+    "prepublishOnly": "npm run leak-check:all && npm run typecheck && npm test && npm run build && npm run check:runtime && npm run leak-check:pack",
     "leak-check": "node scripts/leak-check.mjs",
     "leak-check:all": "node scripts/leak-check.mjs --all",
     "leak-check:pack": "node scripts/leak-check.mjs --pack",

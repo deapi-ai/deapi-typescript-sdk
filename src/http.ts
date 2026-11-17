@@ -224,13 +224,18 @@ export class HttpClient {
     return `${this.config.baseUrl}${this.config.apiPrefix}/${path.replace(/^\/+/, '')}`;
   }
 
+  /**
+   * Headers of every API request. In a browser the `User-Agent` is left out: it is not in the API's
+   * CORS allowlist, and browsers that let a page set it would add it to the preflight and fail.
+   */
   defaultHeaders(): Record<string, string> {
-    return {
+    const headers: Record<string, string> = {
       ...this.config.defaultHeaders,
       Authorization: `Bearer ${this.config.apiKey}`,
       Accept: 'application/json',
-      'User-Agent': this.config.userAgent,
     };
+    if (!this.config.browserLike) headers['User-Agent'] = this.config.userAgent;
+    return headers;
   }
 
   /** `GET` (retried on 429, 5xx and network errors). `url` is absolute or relative to the API prefix. */

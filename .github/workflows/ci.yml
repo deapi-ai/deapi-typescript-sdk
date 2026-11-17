@@ -19,7 +19,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: [20, 22, 24]
+        # 20.16 is the minimum (process.getBuiltinModule); 20 = latest 20.x
+        node-version: ['20.16', 20, 22, 24]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -57,5 +58,7 @@ jobs:
         run: npm run leak-check:pack
       - name: Check package (publint + are-the-types-wrong)
         run: npm run check:package
+      - name: Check runtime (bundles for browser + worker, no Node.js built-ins)
+        run: npm run check:runtime
       - name: Packed files
         run: npm pack --dry-run

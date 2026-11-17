@@ -1,7 +1,13 @@
-/** Webhook signature verification for DeAPI webhook events. */
+/**
+ * Webhook signature verification for DeAPI webhook events.
+ *
+ * `verifySignatureAsync()` / `constructEventAsync()` use WebCrypto and run everywhere (Node.js,
+ * Deno, Bun, edge workers, browsers). The synchronous `verifySignature()` / `constructEvent()`
+ * (Python SDK parity) need Node.js's crypto module, loaded without a static import.
+ */
 
-import { createHmac, timingSafeEqual } from 'node:crypto';
 import { DeapiError } from './errors.js';
+import { getBuiltinModule } from './runtime.js';
 import { isPlainObject, toNumber } from './utils.js';
 
 /** Cost of a job: `amount` and whether it is still an estimate. */
@@ -78,38 +84,104 @@ export interface VerifySignatureOptions {
   tolerance?: number;
 }
 
-function payloadBytes(payload: WebhookPayload): Buffer {
-  if (typeof payload === 'string') return Buffer.from(payload, 'utf8');
-  if (payload instanceof ArrayBuffer) return Buffer.from(payload);
-  return Buffer.from(payload.buffer, payload.byteOffset, payload.byteLength);
+const utf8 = new TextEncoder();
+
+function payloadBytes(payload: WebhookPayload): Uint8Array {
+  if (typeof payload === 'string') return utf8.encode(payload);
+  if (payload instanceof ArrayBuffer) return new Uint8Array(payload);
+  return new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength);
+}
+
+function checkTimestamp(timestamp: string, tolerance: number): void {
+  if (tolerance <= 0) return;
+  if (typeof timestamp !== 'string' || !/^\s*[+-]?\d+\s*$/.test(timestamp)) {
+    throw new InvalidSignatureError('Invalid timestamp format');
+  }
+  const ts = Number(timestamp.trim());
+  const age = Math.abs(Date.now() - ts * 1000);
+  if (age > tolerance) {
+    throw new InvalidSignatureError(`Timestamp too old: ${Math.trunc(age)} ms exceeds tolerance of ${tolerance} ms`);
+  }
+}
+
+/** The signed message: `"{timestamp}." + payload bytes`. */
+function signedBytes(timestamp: string, payload: WebhookPayload): Uint8Array<ArrayBuffer> {
+  const prefix = utf8.encode(`${timestamp}.`);
+  const body = payloadBytes(payload);
+  const out = new Uint8Array(prefix.byteLength + body.byteLength);
+  out.set(prefix, 0);
+  out.set(body, prefix.byteLength);
+  return out;
+}
+
+/** Constant-time comparison of two byte strings (length is not secret: it is fixed for valid signatures). */
+function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  let diff = 0;
+  for (let i = 0; i < a.byteLength; i++) diff |= a[i]! ^ b[i]!;
+  return diff === 0;
+}
+
+function toHex(bytes: ArrayBuffer): string {
+  return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function givenSignature(signature: unknown): Uint8Array {
+  return utf8.encode(typeof signature === 'string' ? signature : '');
+}
+
+interface NodeCrypto {
+  createHmac(algorithm: string, key: Uint8Array): { update(data: Uint8Array): { digest(enc: 'hex'): string } };
+  timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean;
+}
+
+function nodeCrypto(fn: string): NodeCrypto {
+  const crypto = getBuiltinModule<NodeCrypto>('crypto');
+  if (!crypto) {
+    throw new Error(
+      `${fn}() needs the Node.js crypto module (Node.js 20.16+, Bun or Deno), which is not available ` +
+        `in this runtime. Use the WebCrypto variant ${fn}Async() instead: it works everywhere.`,
+    );
+  }
+  return crypto;
 }
 
 /**
  * Verify a webhook signature: `sha256=` + hex HMAC-SHA256 of `"{timestamp}.{payload}"` keyed with
- * the secret, compared in constant time.
+ * the secret, compared in constant time. Synchronous (Python SDK parity); needs Node.js's crypto
+ * module (Node.js 20.16+, Bun, Deno). Use {@link verifySignatureAsync} on edge runtimes and in
+ * browsers.
  *
  * @throws {@link InvalidSignatureError} if the signature is invalid or the timestamp is too old.
  */
 export function verifySignature(options: VerifySignatureOptions): void {
   const { payload, signature, timestamp, secret, tolerance = 300_000 } = options;
-  if (tolerance > 0) {
-    if (typeof timestamp !== 'string' || !/^\s*[+-]?\d+\s*$/.test(timestamp)) {
-      throw new InvalidSignatureError('Invalid timestamp format');
-    }
-    const ts = Number(timestamp.trim());
-    const age = Math.abs(Date.now() - ts * 1000);
-    if (age > tolerance) {
-      throw new InvalidSignatureError(`Timestamp too old: ${Math.trunc(age)} ms exceeds tolerance of ${tolerance} ms`);
-    }
+  const crypto = nodeCrypto('verifySignature');
+  checkTimestamp(timestamp, tolerance);
+  const expected = crypto.createHmac('sha256', utf8.encode(secret)).update(signedBytes(timestamp, payload)).digest('hex');
+  const expectedSig = utf8.encode(`sha256=${expected}`);
+  const given = givenSignature(signature);
+  if (given.byteLength !== expectedSig.byteLength || !crypto.timingSafeEqual(expectedSig, given)) {
+    throw new InvalidSignatureError();
   }
+}
 
-  const expected = createHmac('sha256', Buffer.from(secret, 'utf8'))
-    .update(Buffer.from(`${timestamp}.`, 'utf8'))
-    .update(payloadBytes(payload))
-    .digest('hex');
-  const expectedSig = Buffer.from(`sha256=${expected}`, 'utf8');
-  const given = Buffer.from(typeof signature === 'string' ? signature : '', 'utf8');
-  if (given.length !== expectedSig.length || !timingSafeEqual(expectedSig, given)) {
+/**
+ * {@link verifySignature} with WebCrypto (`crypto.subtle`): works on Node.js, Deno, Bun, edge
+ * workers and in browsers.
+ *
+ * @throws {@link InvalidSignatureError} if the signature is invalid or the timestamp is too old.
+ */
+export async function verifySignatureAsync(options: VerifySignatureOptions): Promise<void> {
+  const { payload, signature, timestamp, secret, tolerance = 300_000 } = options;
+  const subtle = (globalThis as { crypto?: { subtle?: SubtleCrypto } }).crypto?.subtle;
+  if (!subtle) throw new Error('verifySignatureAsync() needs WebCrypto (globalThis.crypto.subtle)');
+  checkTimestamp(timestamp, tolerance);
+  // WebCrypto refuses an empty HMAC key; HMAC zero-pads short keys, so one zero byte is equivalent.
+  const keyBytes: Uint8Array<ArrayBuffer> = secret ? new Uint8Array(utf8.encode(secret)) : new Uint8Array(1);
+  const key = await subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = await subtle.sign('HMAC', key, signedBytes(timestamp, payload));
+  if (!constantTimeEqual(utf8.encode(`sha256=${toHex(mac)}`), givenSignature(signature))) {
     throw new InvalidSignatureError();
   }
 }
@@ -202,7 +274,28 @@ export function parseWebhookEvent(value: unknown): WebhookEvent {
  */
 export function constructEvent(options: VerifySignatureOptions): WebhookEvent {
   verifySignature(options);
-  const { payload } = options;
-  const text = typeof payload === 'string' ? payload : payloadBytes(payload).toString('utf8');
-  return parseWebhookEvent(JSON.parse(text));
+  return parseWebhookEvent(JSON.parse(payloadText(options.payload)));
+}
+
+/**
+ * {@link constructEvent} with WebCrypto: works on Node.js, Deno, Bun, edge workers and in browsers.
+ *
+ * @example
+ * // Cloudflare Workers / Next.js route handler / Deno / Bun
+ * const event = await constructEventAsync({
+ *   payload: await request.text(),
+ *   signature: request.headers.get('X-DeAPI-Signature') ?? '',
+ *   timestamp: request.headers.get('X-DeAPI-Timestamp') ?? '',
+ *   secret: env.DEAPI_WEBHOOK_SECRET,
+ * });
+ *
+ * @throws {@link InvalidSignatureError} if the signature is invalid or the timestamp is stale.
+ */
+export async function constructEventAsync(options: VerifySignatureOptions): Promise<WebhookEvent> {
+  await verifySignatureAsync(options);
+  return parseWebhookEvent(JSON.parse(payloadText(options.payload)));
+}
+
+function payloadText(payload: WebhookPayload): string {
+  return typeof payload === 'string' ? payload : new TextDecoder().decode(payloadBytes(payload));
 }

@@ -2,7 +2,9 @@
 
 [![CI](https://github.com/deapi-ai/deapi-typescript-sdk/actions/workflows/ci.yml/badge.svg)](https://github.com/deapi-ai/deapi-typescript-sdk/actions/workflows/ci.yml)
 
-Official TypeScript / Node.js SDK for the [DeAPI](https://deapi.ai) distributed AI inference platform.
+Official TypeScript / JavaScript SDK for the [DeAPI](https://deapi.ai) distributed AI inference platform.
+One package for Node.js, Deno, Bun, edge runtimes (Cloudflare Workers, Vercel / Next.js edge) and
+browsers (bring-your-own-key apps); see [Runtimes](#runtimes).
 API details live in the [DeAPI docs](https://docs.deapi.ai).
 
 Generate images, videos, audio, transcriptions, embeddings and more through a typed, promise-based
@@ -25,8 +27,9 @@ with JavaScript idioms where they differ (see [Differences from the Python SDK](
 - [Retries](#retries)
 - [Files](#files)
 - [Extension points](#extension-points)
+- [Browser / frontend apps (BYOK)](#browser--frontend-apps-byok)
 - [TypeScript](#typescript)
-- [Runtime support](#runtime-support)
+- [Runtimes](#runtimes)
 - [Differences from the Python SDK](#differences-from-the-python-sdk)
 - [Examples](#examples)
 - [Development](#development)
@@ -60,9 +63,11 @@ pnpm add deapi-sdk
 yarn add deapi-sdk
 ```
 
-Requires Node.js 20 or newer. Real-time updates use the global `WebSocket` (Node.js 22+); on
-older versions install [`ws`](https://www.npmjs.com/package/ws) and pass it in (see
-[Real-time updates](#real-time-updates-websocket)).
+Requires Node.js 20.16 or newer (or Deno, Bun, an edge runtime or a browser; see
+[Runtimes](#runtimes)). Real-time updates use the global `WebSocket` (Node.js 22+); on Node.js 20
+install [`ws`](https://www.npmjs.com/package/ws) and pass it in (see
+[Real-time updates](#real-time-updates-websocket)). The package has no dependencies and imports no
+Node.js built-in statically, so bundlers (Vite, webpack, esbuild, Next.js) need no polyfills.
 
 > Other npm packages with "deapi" in their name are not this SDK. Install `deapi-sdk`.
 
@@ -77,7 +82,8 @@ Keys have a role. **ADMIN** keys can do everything. **API** keys run jobs but ge
 endpoints (`client.balance()`, `client.account`, and `client.keys` except `current()` /
 `currentUsage()`).
 
-Use the SDK on a server. Never ship an API key to a browser.
+Use the SDK on a server. Never ship **your** API key to a browser. Frontend-only apps where each
+user pastes their own key are the exception; see [Browser / frontend apps (BYOK)](#browser--frontend-apps-byok).
 
 ## Quick start
 
@@ -608,8 +614,14 @@ await client.images.generate({
 
 Verify incoming requests with the same secret. `constructEvent()` checks the `X-DeAPI-Signature`
 HMAC and the `X-DeAPI-Timestamp` age, then parses the body into a `WebhookEvent`. It throws
-`InvalidSignatureError` when either check fails. It uses `node:crypto`, so it runs on Node.js (and
-runtimes that provide `node:crypto`).
+`InvalidSignatureError` when either check fails.
+
+There are two variants with the same arguments and results:
+
+| Function | Crypto | Runs on |
+|----------|--------|---------|
+| `constructEventAsync()` / `verifySignatureAsync()` | WebCrypto (`crypto.subtle`) | everywhere: Node.js, Deno, Bun, Cloudflare Workers, Next.js edge, browsers |
+| `constructEvent()` / `verifySignature()` (sync, Python parity) | Node.js `crypto`, loaded at run time | Node.js 20.16+, Bun, Deno; elsewhere they throw an error pointing to the async variants |
 
 **Express** (the body must stay raw):
 
@@ -645,17 +657,16 @@ app.post('/webhooks/deapi', express.raw({ type: 'application/json' }), (req, res
 });
 ```
 
-**Next.js route handler** (`app/webhooks/deapi/route.ts`):
+**Next.js route handler** (`app/webhooks/deapi/route.ts`, Node.js or edge runtime) or a
+**Cloudflare Worker** / Deno / Bun handler, with the WebCrypto variant:
 
 ```ts
-import { constructEvent, InvalidSignatureError } from 'deapi-sdk';
-
-export const runtime = 'nodejs';
+import { constructEventAsync, InvalidSignatureError } from 'deapi-sdk';
 
 export async function POST(request: Request) {
   const payload = await request.text(); // raw body, before any JSON parsing
   try {
-    const event = constructEvent({
+    const event = await constructEventAsync({
       payload,
       signature: request.headers.get('x-deapi-signature') ?? '',
       timestamp: request.headers.get('x-deapi-timestamp') ?? '',
@@ -675,7 +686,8 @@ export async function POST(request: Request) {
 - `tolerance` (default 300 000 ms, 5 minutes; `0` disables the age check) bounds the accepted
   timestamp age. A delivery replayed within that window still verifies, so deduplicate on
   `event.delivery_id`.
-- `verifySignature()` takes the same arguments and only verifies (no parsing).
+- `verifySignature()` / `verifySignatureAsync()` take the same arguments and only verify (no
+  parsing).
 - `job.failed` carries `error_code`, `error_reason` (an open list: treat unknown values as
   `PROCESSING_FAILED`), `retryable` and `refunded`. Failed jobs are reliably announced only by
   webhook (and the job status endpoint), not over the real-time WebSocket.
@@ -782,7 +794,7 @@ A file parameter accepts:
 
 | Input | Example |
 |-------|---------|
-| `fileFromPath()` (Node.js) | `await fileFromPath('photo.jpg')` |
+| `fileFromPath()` (Node.js, Bun, Deno) | `await fileFromPath('photo.jpg')` |
 | `Blob` / `File` | a `File` from a form upload, `await (await fetch(url)).blob()` |
 | `Uint8Array` / `Buffer` | `await fs.promises.readFile('photo.jpg')` |
 | `ArrayBuffer` | `await response.arrayBuffer()` |
@@ -924,16 +936,59 @@ if (result.status === JobStatus.DONE) {
 Responses are plain objects with the API's snake_case field names. Fields the SDK does not know yet
 are kept (types include an index signature), so a new API field is usable before the SDK is updated.
 
-## Runtime support
+## Runtimes
+
+One build serves every runtime: the package imports no Node.js built-in statically (CI bundles it
+for a browser and for a worker and fails on any `node:` import).
 
 | Runtime | Support |
 |---------|---------|
-| Node.js 20, 22, 24 | Supported, tested in CI |
-| Node.js 20 realtime | Pass `ws` as `WebSocket` (see above) |
-| Bun, Deno | Expected to work (standard `fetch`, `FormData`, `Blob`, `WebSocket`); not tested in CI |
-| Browsers | Not supported: an API key must never reach a browser |
+| Node.js 20.16+, 22, 24 | Supported, tested in CI |
+| Node.js 20 realtime | Pass `ws` as `WebSocket` (see [Real-time updates](#real-time-updates-websocket)) |
+| Deno, Bun | Supported (standard `fetch`, `FormData`, `Blob`, `WebSocket`); not tested in CI |
+| Cloudflare Workers, Vercel / Next.js edge | Supported; use `constructEventAsync()` for webhooks; no `fileFromPath()` (pass a `Blob`) |
+| Browsers, web workers | Bring-your-own-key apps only, with `dangerouslyAllowBrowser: true`; see [Browser / frontend apps](#browser--frontend-apps-byok) |
 
-`fileFromPath()` and the webhook helpers need Node.js built-ins (`node:fs`, `node:crypto`).
+Node-only helpers load Node.js modules at run time through `process.getBuiltinModule` (Node.js
+20.16+, Bun, Deno) and throw a clear error elsewhere: `fileFromPath()` (pass a `File` / `Blob`
+instead) and the synchronous `verifySignature()` / `constructEvent()` (use the `...Async`
+variants). Environment variables (`DEAPI_*`) are read only where `process.env` exists and never in
+a browser.
+
+## Browser / frontend apps (BYOK)
+
+> **Warning.** In a browser the API key is visible to anyone who can open DevTools, read the page's
+> memory or install an extension. Never put **your** key in frontend code: call the API from your
+> server instead. A browser client is acceptable only when the **end user supplies their own key**
+> (bring your own key, BYOK), or for a local tool only you use.
+
+`new DeapiClient()` therefore throws in a browser page or web worker unless you opt in:
+
+```ts
+import { DeapiClient } from 'deapi-sdk';
+
+// `userKey` comes from an input the user filled in; keep it in memory only.
+const client = new DeapiClient({ apiKey: userKey, dangerouslyAllowBrowser: true });
+const job = await client.images.generate({ prompt: 'a lighthouse at dusk', model });
+const result = await job.wait();
+img.src = result.result_url!; // a storage URL: no key needed
+```
+
+- **Never persist or log the key** (no `localStorage`, cookies or URL parameters). If you must keep
+  it across reloads, prefer `sessionStorage` and tell the user. Offer a "forget key" button.
+- **Environment variables are not read** in the browser (not even a bundler's `process.env` shim):
+  pass `apiKey` (and `baseUrl`, `clientId`) explicitly.
+- **CORS.** The API allows the request headers `Content-Type`, `Authorization`, `X-Acting-As-User`,
+  `X-Requested-With`, `Accept` and `Origin`. The SDK sends only those in the browser (it leaves out
+  its `User-Agent` there, which would otherwise break the preflight). Any `defaultHeaders` or
+  per-request `headers` you add must also be allowed by the API's CORS policy, or the request
+  fails before it leaves the browser.
+- **Files** come from `<input type="file">` (`File` / `Blob`); `fileFromPath()` is server-only.
+- **Real-time** uses the browser's own `WebSocket` (it cannot set headers; none are needed).
+- Webhooks are received by servers; the `...Async` verification functions also work in a worker.
+
+A complete, framework-free page is in [`examples/browser/`](examples/browser/): it keeps the key in
+memory only, lists models, quotes a price and generates an image with real-time progress.
 
 ## Differences from the Python SDK
 
@@ -968,6 +1023,7 @@ The [`examples/`](examples/) directory contains runnable scripts (see
 | [`realtime_status.ts`](examples/realtime_status.ts) | Live job progress over WebSocket |
 | [`webhook_server.ts`](examples/webhook_server.ts) | `node:http` webhook receiver with signature verification |
 | [`error_handling.ts`](examples/error_handling.ts) | Error handling patterns and best practices |
+| [`browser/`](examples/browser/) | Bring-your-own-key web page: models, price quote, image generation with real-time progress |
 
 ```bash
 export DEAPI_API_KEY="sk-dp-<id>-<secret>"

@@ -36,7 +36,14 @@ export type {
 } from './realtime/index.js';
 
 // Webhooks
-export { verifySignature, constructEvent, parseWebhookEvent, InvalidSignatureError } from './webhook.js';
+export {
+  verifySignature,
+  verifySignatureAsync,
+  constructEvent,
+  constructEventAsync,
+  parseWebhookEvent,
+  InvalidSignatureError,
+} from './webhook.js';
 export type { WebhookEvent, WebhookEventData, JobPrice, VerifySignatureOptions, WebhookPayload } from './webhook.js';
 
 // Resources

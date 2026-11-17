@@ -50,4 +50,16 @@ with Python SDK 0.5.2 (deAPI API v2).
   non-negative count of merged events (numeric strings become numbers; the lax boolean words such
   as `'true'` / `'no'` still become booleans), as the API spec does not define the field. This is
   more lenient than the Python SDK, which only accepts a boolean.
-- Dual ESM + CommonJS build with type declarations; zero runtime dependencies; Node.js 20+.
+- Universal package: one ESM + CommonJS build with type declarations and zero runtime dependencies
+  for Node.js 20.16+, Deno, Bun, edge runtimes (Cloudflare Workers, Vercel / Next.js edge) and
+  browsers. No Node.js built-in is imported statically; `fileFromPath()` and the sync webhook
+  helpers load Node.js modules at run time (`process.getBuiltinModule`) and throw a clear error
+  elsewhere. `npm run check:runtime` (in CI and `prepublishOnly`) bundles the package for a browser
+  and a worker and fails on any Node.js built-in.
+- Browser support for bring-your-own-key apps: `new DeapiClient()` throws in a browser page or web
+  worker unless `dangerouslyAllowBrowser: true` is passed (the key is visible to anyone with
+  DevTools). In the browser the SDK never reads environment variables and does not send its
+  `User-Agent` header (not in the API's CORS allowlist). Example page in `examples/browser/`.
+- `verifySignatureAsync()` / `constructEventAsync()`: webhook verification with WebCrypto that runs
+  on every runtime (the sync `verifySignature()` / `constructEvent()` keep Python parity and need
+  Node.js 20.16+, Bun or Deno).

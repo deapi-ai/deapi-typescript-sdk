@@ -50,11 +50,20 @@ const client = new DeapiClient({
   fetch?: FetchLike,               // custom fetch (default globalThis.fetch)
   defaultHeaders?: Record<string, string>, // extra headers on every API request
   logger?: Logger,                 // { warn(msg, ...args), debug?(msg, ...args) }, default console
+  onResponse?: ResponseHook,       // ({ method, url, status, headers, attempt }) after every attempt
+  dangerouslyAllowBrowser?: boolean, // allow a browser / web worker (bring-your-own-key apps only)
 });
 ```
 
-The constructor throws `Error` for a missing API key, a negative `timeout` / `maxRetries` /
-`maxRetryAfter`, or an `apiVersion` other than `v2`.
+The constructor throws `Error` for a missing (or explicitly empty) API key, a `baseUrl` that is not
+a plain http(s) URL, a negative `timeout` / `maxRetries` / `maxRetryAfter`, an `apiVersion` other
+than `v2`, or when it runs in a browser or web worker without `dangerouslyAllowBrowser: true`
+(there the key is visible to the user; acceptable only when the user supplies their own key).
+
+In a browser (`config.browserLike`), environment variables are never read and the `User-Agent`
+header is not sent (it is not in the API's CORS allowlist: `Content-Type`, `Authorization`,
+`X-Acting-As-User`, `X-Requested-With`, `Accept`, `Origin`; any `defaultHeaders` must be allowed
+there too).
 
 API keys look like `sk-dp-<id>-<secret>`; older `<id>|<secret>` keys keep working. Keys have a
 role: ADMIN keys can use every endpoint, API keys get 403 `insufficient_permissions` on balance,
@@ -863,10 +872,18 @@ check your jobs before resubmitting.
 ## Webhook utilities
 
 ```ts
-import { verifySignature, constructEvent, InvalidSignatureError } from 'deapi-sdk';
+import {
+  verifySignature, constructEvent,                 // sync: Node.js crypto (Node.js 20.16+, Bun, Deno)
+  verifySignatureAsync, constructEventAsync,       // async: WebCrypto, every runtime
+  InvalidSignatureError,
+} from 'deapi-sdk';
 ```
 
-Both use `node:crypto` (HMAC-SHA256, constant-time comparison).
+HMAC-SHA256 with a constant-time comparison. The `...Async` variants take the same options, return
+a `Promise` (`Promise<void>` / `Promise<WebhookEvent>`) and run everywhere (Node.js, Deno, Bun,
+Cloudflare Workers, Next.js edge, browsers). The sync variants (Python SDK parity) load Node.js's
+`crypto` at run time (`process.getBuiltinModule`); where it is unavailable they throw an `Error`
+that points to the async variants.
 
 ### `verifySignature()`
 
@@ -935,7 +952,8 @@ fileFromPath(path: string, options?: { filename?: string; contentType?: string }
 guessContentType(filename: string): string   // by extension, "application/octet-stream" when unknown
 ```
 
-`fileFromPath()` (Node.js) reads a local file and guesses its content type; it is the explicit way
+`fileFromPath()` (Node.js 20.16+, Bun, Deno; it throws in browsers and edge workers, pass a `File`
+/ `Blob` there) reads a local file and guesses its content type; it is the explicit way
 to upload from disk. A `File` keeps its own name and type. Bytes without a name are sent as
 `<param>.bin` / `application/octet-stream`; wrap them as `{ data, filename }` so the API sees the
 real type. A bare `string` throws `TypeError`.
@@ -976,4 +994,5 @@ client.http.request<T>(method, url, options): Promise<T>
 | `DEAPI_WS_APP_KEY` | public app key | WebSocket app key (non-production environments only) |
 | `DEAPI_WS_AUTH_URL` | `{baseUrl}/broadcasting/auth` | Channel authorization endpoint for `client.realtime()` (receives the API key) |
 
-Explicit constructor options always win over the environment.
+Explicit constructor options always win over the environment. In a browser or web worker no
+environment variable is read.

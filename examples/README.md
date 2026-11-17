@@ -19,7 +19,7 @@ Run any example with [`tsx`](https://www.npmjs.com/package/tsx) (fetched by `npx
 npx tsx examples/basic_image.ts
 ```
 
-Requires Node.js 18.17+. `realtime_status.ts` needs Node.js 22+ for the global `WebSocket` (or
+Requires Node.js 20.16+. `realtime_status.ts` needs Node.js 22+ for the global `WebSocket` (or
 `ws`, see the comment in the file).
 
 ## Scripts
@@ -37,6 +37,23 @@ Requires Node.js 18.17+. `realtime_status.ts` needs Node.js 22+ for the global `
 
 Local files are always read with `fileFromPath()`: the SDK never treats a plain string as a file
 path.
+
+## Browser (bring your own key)
+
+[`browser/`](browser/) is a framework-free page where the user pastes **their own** API key (kept in
+memory only, never stored or logged), lists text-to-image models, gets a price quote and generates
+an image, with real-time progress when a Client ID is entered (else polling). It imports the built
+package, so build first and serve the repository root over HTTP (module scripts do not load from
+`file://`):
+
+```bash
+npm run build
+python3 -m http.server 8080      # or any static file server
+# open http://localhost:8080/examples/browser/
+```
+
+Requests go straight from the browser to the API, so the page's origin must be allowed by the
+API's CORS policy.
 
 ## Webhook server
 
