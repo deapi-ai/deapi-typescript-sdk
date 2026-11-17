@@ -25,7 +25,10 @@ export type {
   ProgressCallback,
   RealtimeEventsOptions,
   RealtimeOptions,
+  RealtimeState,
+  RealtimeStateChange,
   RealtimeWaitOptions,
+  StateChangeCallback,
   WebSocketConstructor,
   WebSocketLike,
 } from './realtime/index.js';

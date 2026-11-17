@@ -582,6 +582,8 @@ const rt: Realtime = client.realtime(clientId?: string | number, {
   appKey?: string,             // falls back to DEAPI_WS_APP_KEY (default: the public app key)
   connectTimeout?: number,     // ms (default 30 000)
   WebSocket?: WebSocketConstructor, // default globalThis.WebSocket; pass the `ws` package on Node 20
+  authUrl?: string,            // falls back to DEAPI_WS_AUTH_URL (default "{baseUrl}/broadcasting/auth")
+  onStateChange?: (change: RealtimeStateChange) => unknown, // every state transition; may be async
 });
 ```
 
@@ -589,12 +591,43 @@ const rt: Realtime = client.realtime(clientId?: string | number, {
 when the argument is not passed; an explicit argument always wins. Servers handling many users
 should pass it per user. `wsUrl` and `appKey` are only needed for non-production environments.
 
+`authUrl` overrides the channel authorization endpoint. It must be an absolute `http://` or
+`https://` URL (validated when the session is created; the value is not echoed in the error).
+**It receives your API key** as `Authorization: Bearer ...` (plus the client's `defaultHeaders`) on
+every connect and reconnect, so point it only at a server you trust, such as your own proxy in
+front of the deAPI API. No other request of the session goes there.
+
+`onStateChange` is called on every transition, including `reconnecting -> connected`. It may be
+async (it is not awaited); a callback that throws or rejects is logged with `logger.warn` and
+otherwise ignored.
+
+```ts
+type RealtimeState = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'closed' | 'failed';
+
+interface RealtimeStateChange {
+  state: RealtimeState;
+  previous: RealtimeState;
+  error?: Error;   // on reconnecting / failed (and a transient error while connecting is in lastError)
+}
+```
+
+| State | Meaning |
+|-------|---------|
+| `idle` | created, `connect()` not called yet |
+| `connecting` | `connect()` is opening the first connection (transient failures are retried until `connectTimeout`) |
+| `connected` | the channel subscription is live |
+| `reconnecting` | the connection was lost after being connected; reconnecting with backoff |
+| `closed` | `close()` was called (terminal; `connect()` then throws) |
+| `failed` | stopped for good: refused authorization, a 4000-4099 close code, or a `connect()` timeout (terminal; stays `failed` after `close()`) |
+
 ### `Realtime`
 
 ```ts
 class Realtime {
   readonly clientId: string;
-  readonly connected: boolean;         // is the socket currently up
+  readonly connected: boolean;         // is the socket currently up (state === 'connected')
+  readonly state: RealtimeState;       // see the table above
+  readonly lastError: Error | undefined; // most recent error: the fatal one once failed, else the last transient one (kept after recovery)
   connect(): Promise<this>;            // open the socket and subscribe to your channel
   close(): Promise<void>;              // idempotent; pending wait() calls and events() iterators stop
   [Symbol.asyncDispose](): Promise<void>;
@@ -628,6 +661,8 @@ await using rt = await client.realtime(clientId).connect();
 The connection reconnects automatically with exponential backoff and re-subscribes. Events sent
 while disconnected are lost; `wait()` compensates with the HTTP check after reconnecting. Fatal
 failures (channel authorization refused, a "do not reconnect" close code) throw `RealtimeError`.
+Error messages exposed through `connect()`, `lastError` and `onStateChange` never contain the API key
+or the client ID: a channel name echoed by the server reads `private-client.***`.
 
 ---
 
@@ -896,5 +931,6 @@ client.http.request<T>(method, url, options): Promise<T>
 | `DEAPI_CLIENT_ID` | *(none)* | Client ID for `client.realtime()` when `clientId` is not passed |
 | `DEAPI_WS_URL` | `wss://soketi.deapi.ai` | WebSocket URL (non-production environments only) |
 | `DEAPI_WS_APP_KEY` | public app key | WebSocket app key (non-production environments only) |
+| `DEAPI_WS_AUTH_URL` | `{baseUrl}/broadcasting/auth` | Channel authorization endpoint for `client.realtime()` (receives the API key) |
 
 Explicit constructor options always win over the environment.

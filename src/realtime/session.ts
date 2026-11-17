@@ -12,7 +12,15 @@ import type { JobResult, JobStatusEvent } from '../types/common.js';
 import { JobStatus } from '../types/enums.js';
 import { abortError, asyncDisposeSymbol, isPlainObject } from '../utils.js';
 import { VERSION } from '../version.js';
-import { Closed, Engine, RECONNECTED, type SinkItem, type WebSocketConstructor } from './engine.js';
+import {
+  Closed,
+  Engine,
+  RECONNECTED,
+  type RealtimeState,
+  type SinkItem,
+  type StateChangeCallback,
+  type WebSocketConstructor,
+} from './engine.js';
 import * as protocol from './protocol.js';
 
 /** Options for {@link DeapiClient.realtime}. */
@@ -32,6 +40,33 @@ export interface RealtimeOptions {
    * `new WebSocket(url, { protocols: [], headers })` so the User-Agent header is sent.
    */
   WebSocket?: WebSocketConstructor | undefined;
+  /**
+   * Channel authorization endpoint. Default: `DEAPI_WS_AUTH_URL` or `${baseUrl}/broadcasting/auth`.
+   * Must be an absolute `http://` or `https://` URL. **It receives your API key**
+   * (`Authorization: Bearer ...`, plus the client's `defaultHeaders`) on every (re)connect, so point
+   * it only at a server you trust, e.g. your own proxy in front of the deAPI API.
+   */
+  authUrl?: string | undefined;
+  /**
+   * Called on every connection state transition (`idle` -> `connecting` -> `connected` ->
+   * `reconnecting` -> `connected` ..., finally `closed` or `failed`), e.g. to relay it to a UI.
+   * May be async (it is not awaited). A callback that throws or rejects is logged and ignored.
+   */
+  onStateChange?: StateChangeCallback | undefined;
+}
+
+function resolveAuthUrl(value: string): string {
+  let url: URL | undefined;
+  try {
+    url = new URL(value);
+  } catch {
+    url = undefined;
+  }
+  if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:')) {
+    // The value is not echoed: it may carry credentials.
+    throw new Error('authUrl must be an absolute http:// or https:// URL');
+  }
+  return value;
 }
 
 /** Called with every status event of the awaited job. May be `async`; it is awaited. */
@@ -183,7 +218,11 @@ export class Realtime {
       options.appKey || readEnv('DEAPI_WS_APP_KEY') || protocol.DEFAULT_APP_KEY,
       VERSION,
     );
-    this.authUrl = `${http.config.baseUrl.replace(/\/+$/, '')}${protocol.BROADCASTING_AUTH_PATH}`;
+    const authUrl = options.authUrl || readEnv('DEAPI_WS_AUTH_URL');
+    this.authUrl =
+      authUrl !== undefined
+        ? resolveAuthUrl(authUrl)
+        : `${http.config.baseUrl.replace(/\/+$/, '')}${protocol.BROADCASTING_AUTH_PATH}`;
     this.engine = new Engine({
       url,
       channel: protocol.channelFor(resolvedId),
@@ -192,12 +231,32 @@ export class Realtime {
       connectTimeout,
       WebSocket: options.WebSocket,
       logger: http.logger,
+      onStateChange: options.onStateChange,
+      secrets: [http.config.apiKey, resolvedId],
     });
   }
 
   /** The Client ID whose private channel this session listens to. */
   get clientId(): string {
     return this.resolvedClientId;
+  }
+
+  /**
+   * Connection state: `idle`, `connecting`, `connected`, `reconnecting`, `closed` or `failed`.
+   * Pass `onStateChange` in the options to be notified of every transition.
+   */
+  get state(): RealtimeState {
+    return this.engine.state;
+  }
+
+  /**
+   * The most recent connection error, or `undefined`: the fatal error once `state` is `failed`
+   * (e.g. a {@link RealtimeError} with `closeCode`), otherwise the last transient failure (kept
+   * after the connection recovers). Messages never contain the API key or the client ID; channel
+   * names are shown as `private-client.***`.
+   */
+  get lastError(): Error | undefined {
+    return this.engine.lastError;
   }
 
   /** True while the channel subscription is live (false while reconnecting or after close). */
@@ -316,7 +375,7 @@ export class Realtime {
   }
 
   toString(): string {
-    return `Realtime(clientId=${JSON.stringify(this.clientId)}, connected=${this.connected})`;
+    return `Realtime(clientId=${JSON.stringify(this.clientId)}, state=${this.state})`;
   }
 
   /** Keeps `console.log(rt)` short and free of the client's API key. */

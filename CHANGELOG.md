@@ -25,7 +25,10 @@ with Python SDK 0.5.2 (deAPI API v2).
 - `Job.wait()` with exponential backoff, `onStatus` and `AbortSignal` support; `JobTimeoutError`
   carries the `requestId` to resume with `client.jobs.get(requestId).wait()`.
 - Real-time job status over WebSocket (`client.realtime()`), using the global `WebSocket` or an
-  injected implementation such as `ws`.
+  injected implementation such as `ws`. Observable connection state: `rt.state`
+  (`idle` / `connecting` / `connected` / `reconnecting` / `closed` / `failed`), `rt.lastError` and an
+  `onStateChange` option (errors never carry the API key or client ID). `authUrl` option
+  (`DEAPI_WS_AUTH_URL`) overrides the channel authorization endpoint, which receives the API key.
 - Webhook helpers `verifySignature()` and `constructEvent()` (HMAC-SHA256, timestamp tolerance).
 - Typed error hierarchy matching the Python SDK, with the API's machine-readable `code` on every
   error.

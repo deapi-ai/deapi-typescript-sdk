@@ -149,6 +149,7 @@ const client = new DeapiClient({
 | `clientId` (`client.realtime()`) | `DEAPI_CLIENT_ID` | none |
 | `wsUrl` (`client.realtime()`) | `DEAPI_WS_URL` | `wss://soketi.deapi.ai` |
 | `appKey` (`client.realtime()`) | `DEAPI_WS_APP_KEY` | public app key |
+| `authUrl` (`client.realtime()`) | `DEAPI_WS_AUTH_URL` | `{baseUrl}/broadcasting/auth` |
 
 **All durations in the TypeScript SDK are milliseconds** (the Python SDK uses seconds).
 `RateLimitError.retryAfter` is the one exception: it carries the server's `Retry-After` value in
@@ -506,10 +507,27 @@ try {
 - **Reconnects** happen automatically with exponential backoff and the channel is re-subscribed.
   Events sent while disconnected are lost; `wait()` compensates by checking the job over HTTP after
   reconnecting. `rt.connected` tells you whether the socket is up.
+- **Connection state.** `rt.state` is `idle`, `connecting`, `connected`, `reconnecting`, `closed`
+  or `failed` (terminal: refused authorization, a "do not reconnect" close code, a `connect()`
+  timeout). `rt.lastError` holds the most recent error (the fatal one once `failed`, e.g. a
+  `RealtimeError` with `closeCode`, otherwise the last transient failure). Pass `onStateChange` to be
+  notified of every transition, e.g. to relay it to a browser over SSE:
+
+  ```ts
+  const rt = client.realtime(clientId, {
+    onStateChange: ({ state, previous, error }) => sse.send({ state, previous, error: error?.message }),
+  });
+  ```
+
+  The callback may be async (not awaited); one that throws or rejects is logged and ignored. Error
+  messages never contain the API key or the client ID (channel names read `private-client.***`).
 - `JobStatusEvent` has `request_id`, `status` (`processing`, repeated while `progress` grows, then
   `done`), `progress` (0-100), `preview` (base64 data URI, image jobs) and `result_url` (only on `done`).
 - `wsUrl` / `appKey` (env `DEAPI_WS_URL` / `DEAPI_WS_APP_KEY`) are only needed for non-production
   environments.
+- `authUrl` (env `DEAPI_WS_AUTH_URL`, default `{baseUrl}/broadcasting/auth`) overrides the channel
+  authorization endpoint (absolute `http(s)://` URL). **It receives your API key** as
+  `Authorization: Bearer ...` on every (re)connect, so point it only at a server you trust.
 - `rt.wait()` and `rt.events()` accept a `signal` to stop early. With TypeScript 5.2+ a session can
   be scoped: `await using rt = await client.realtime(clientId).connect();`.
 

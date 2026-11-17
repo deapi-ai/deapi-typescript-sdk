@@ -8,4 +8,10 @@ export type {
   RealtimeOptions,
   RealtimeWaitOptions,
 } from './session.js';
-export type { WebSocketConstructor, WebSocketLike } from './engine.js';
+export type {
+  RealtimeState,
+  RealtimeStateChange,
+  StateChangeCallback,
+  WebSocketConstructor,
+  WebSocketLike,
+} from './engine.js';

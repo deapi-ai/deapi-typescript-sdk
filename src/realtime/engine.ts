@@ -299,15 +299,47 @@ export type Sink = (item: SinkItem) => void;
 /** `(socketId, channel, signal) -> auth signature` for a private channel subscription. */
 export type Authorizer = (socketId: string, channel: string, signal: AbortSignal) => Promise<string>;
 
+/**
+ * Connection state of a realtime session.
+ *
+ * - `idle`: created, `connect()` not called yet.
+ * - `connecting`: `connect()` is opening the first connection (transient failures are retried).
+ * - `connected`: the channel subscription is live.
+ * - `reconnecting`: the connection was lost after being connected; the SDK is reconnecting.
+ * - `closed`: `close()` was called (terminal).
+ * - `failed`: stopped for good, e.g. refused authorization, a "do not reconnect" close code or a
+ *   `connect()` timeout (terminal; `lastError` says why).
+ */
+export type RealtimeState = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'closed' | 'failed';
+
+/** Argument of the `onStateChange` callback. */
+export interface RealtimeStateChange {
+  state: RealtimeState;
+  previous: RealtimeState;
+  /** Why the connection was lost / failed (`reconnecting`, `failed`); absent otherwise. */
+  error?: Error | undefined;
+}
+
+/** Called on every state transition. May be async; a throw or rejection is logged and ignored. */
+export type StateChangeCallback = (change: RealtimeStateChange) => unknown;
+
 /** Internal: the current connection ended and the reconnect policy says what to do next. */
 class ConnectionLost extends Error {
+  /** Set once the loss was reported (state + lastError), so it is not reported twice. */
+  reported = false;
+
   constructor(
     readonly action: protocol.CloseAction,
     reason: string,
+    readonly closeCode?: number,
   ) {
     super(reason);
     this.name = 'ConnectionLost';
   }
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function describe(err: unknown): string {
@@ -334,6 +366,13 @@ export interface EngineOptions {
   pongTimeout?: number;
   /** In ms. Default 120 000. */
   maxActivityTimeout?: number;
+  /** Called on every state transition. */
+  onStateChange?: StateChangeCallback | undefined;
+  /**
+   * Values that must never appear in error messages (API key, client ID). Every
+   * `private-client.<id>` channel name is redacted to `private-client.***` as well.
+   */
+  secrets?: Array<string | undefined>;
 }
 
 /** Keeps one authorized subscription to a private channel alive until closed. @internal */
@@ -363,12 +402,16 @@ export class Engine {
   private started = false;
   private ready = false;
   private resolveReady: (() => void) | undefined;
-  private isConnected = false;
   private subscribedOnce = false;
   private sessionSubscribed = false;
   private stopped = false;
   private fatal: unknown = undefined;
-  private lastError: Error | undefined;
+  /** Why the current connect attempt is failing (cleared once subscribed); used in the timeout message. */
+  private lastConnectError: Error | undefined;
+  private currentState: RealtimeState = 'idle';
+  private latestError: Error | undefined;
+  private readonly onStateChange: StateChangeCallback | undefined;
+  private readonly secretPatterns: RegExp[];
 
   constructor(options: EngineOptions) {
     this.url = options.url;
@@ -381,6 +424,87 @@ export class Engine {
     this.subscribeTimeout = options.subscribeTimeout ?? 10_000;
     this.pongTimeout = options.pongTimeout ?? 30_000;
     this.maxActivityTimeout = options.maxActivityTimeout ?? 120_000;
+    this.onStateChange = options.onStateChange;
+    this.secretPatterns = (options.secrets ?? [])
+      .filter((s): s is string => typeof s === 'string' && s.length > 0)
+      // Whole tokens only, so a short ID does not mangle unrelated text.
+      .map((s) => new RegExp(`(?<![A-Za-z0-9_-])${escapeRegExp(s)}(?![A-Za-z0-9_-])`, 'g'));
+  }
+
+  // -- state -------------------------------------------------------------
+
+  /** Current connection state. */
+  get state(): RealtimeState {
+    return this.currentState;
+  }
+
+  /** The most recent connection error (transient or fatal); not cleared when the connection recovers. */
+  get lastError(): Error | undefined {
+    return this.latestError;
+  }
+
+  /** Remove the client ID, channel name and API key from a message. @internal */
+  redact(text: string): string {
+    let out = text.replace(/private-client\.[^\s"'`,;:)\]}]+/g, 'private-client.***');
+    for (const re of this.secretPatterns) out = out.replace(re, '***');
+    return out;
+  }
+
+  /** Redact an error's message in place (errors created elsewhere, e.g. by the HTTP layer). */
+  private scrub(err: unknown): void {
+    if (!(err instanceof Error)) return;
+    const clean = this.redact(err.message);
+    if (clean !== err.message) {
+      try {
+        err.message = clean;
+      } catch {
+        // non-writable message: leave it
+      }
+    }
+  }
+
+  private setState(next: RealtimeState, error?: Error): void {
+    if (error !== undefined) this.latestError = error;
+    const previous = this.currentState;
+    if (next === previous) return;
+    this.currentState = next;
+    const callback = this.onStateChange;
+    if (!callback) return;
+    const warn = (err: unknown): void =>
+      this.logger.warn(`[deapi] onStateChange hook threw: ${err instanceof Error ? err.message : String(err)}`);
+    try {
+      const change: RealtimeStateChange = error !== undefined ? { state: next, previous, error } : { state: next, previous };
+      const result: unknown = callback(change);
+      if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
+        Promise.resolve(result as PromiseLike<unknown>).then(undefined, warn);
+      }
+    } catch (err) {
+      warn(err);
+    }
+  }
+
+  /** Stop for good with `error` (state `failed`). */
+  private fail(error: unknown): void {
+    this.fatal = error;
+    this.scrub(error);
+    this.setState('failed', error instanceof Error ? error : new RealtimeError(this.redact(String(error))));
+  }
+
+  /** Classify a failure: a {@link ConnectionLost} (retry) or the fatal error itself. */
+  private toLoss(err: unknown): unknown {
+    if (err instanceof ConnectionLost) return err;
+    if (err instanceof ConnectionClosedError) return connectionClosedAsLost(err, (t) => this.redact(t));
+    if (isTransient(err)) return new ConnectionLost(protocol.CloseAction.BACKOFF, this.redact(describe(err)));
+    return err;
+  }
+
+  /** Record a lost connection: `lastError`, and `reconnecting` when it had been connected. */
+  private reportLoss(loss: ConnectionLost): void {
+    if (loss.reported) return;
+    loss.reported = true;
+    const error = new RealtimeError(loss.message, { closeCode: loss.closeCode });
+    this.lastConnectError = error;
+    this.setState(this.subscribedOnce ? 'reconnecting' : 'connecting', error);
   }
 
   // -- sinks -------------------------------------------------------------
@@ -416,7 +540,7 @@ export class Engine {
 
   /** True while the channel subscription is active. */
   get connected(): boolean {
-    return this.isConnected;
+    return this.currentState === 'connected';
   }
 
   /** Throw unless {@link start} was called (a closed engine is fine: consumers get {@link Closed}). */
@@ -439,11 +563,15 @@ export class Engine {
     if (this.started) {
       throw new RealtimeError('This realtime session was already started; create a new one to reconnect.');
     }
+    if (this.currentState === 'closed') {
+      throw new RealtimeError('This realtime session was closed; create a new one to connect.');
+    }
     const WS = resolveWebSocket(this.webSocket);
     this.started = true;
     const controller = new AbortController();
     this.abortController = controller;
     const readyPromise = new Promise<void>((resolve) => (this.resolveReady = resolve));
+    this.setState('connecting');
     const task = this.run(WS, controller.signal);
     this.task = task;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -454,15 +582,19 @@ export class Engine {
     ]);
     clearTimeout(timer);
     if (this.ready) return;
-    const error = this.fatal;
+    let error = this.fatal;
+    if (error === undefined) {
+      const detail = this.lastConnectError !== undefined ? `: ${this.lastConnectError.message}` : '';
+      error = new RealtimeError(`Could not open the realtime connection within ${this.connectTimeout} ms${detail}`);
+      this.fail(error);
+    }
     await this.close();
-    if (error !== undefined) throw error;
-    const detail = this.lastError !== undefined ? `: ${this.lastError.message}` : '';
-    throw new RealtimeError(`Could not open the realtime connection within ${this.connectTimeout} ms${detail}`);
+    throw error;
   }
 
   /** Stop the engine and release every waiting consumer. Idempotent. */
   async close(): Promise<void> {
+    if (this.currentState !== 'failed') this.setState('closed');
     const task = this.task;
     this.task = undefined;
     if (task !== undefined) {
@@ -476,7 +608,6 @@ export class Engine {
   }
 
   private stop(error: unknown): void {
-    this.isConnected = false;
     if (this.stopped) return;
     this.stopped = true;
     const sinks = [...this.sinks.values()];
@@ -492,40 +623,31 @@ export class Engine {
     try {
       for (;;) {
         this.sessionSubscribed = false;
-        let action: protocol.CloseAction;
-        let reason: string;
+        let loss: ConnectionLost;
         try {
           await this.connectOnce(WS, signal);
-          action = protocol.CloseAction.BACKOFF;
-          reason = 'connection closed';
+          loss = new ConnectionLost(protocol.CloseAction.BACKOFF, 'connection closed');
         } catch (err) {
           if (signal.aborted) return;
-          if (err instanceof ConnectionLost) {
-            action = err.action;
-            reason = err.message;
-          } else if (isTransient(err)) {
-            action = protocol.CloseAction.BACKOFF;
-            reason = describe(err);
-          } else {
-            throw err;
-          }
-        } finally {
-          this.isConnected = false;
+          const classified = this.toLoss(err);
+          if (!(classified instanceof ConnectionLost)) throw classified;
+          loss = classified;
         }
-        this.lastError = new RealtimeError(reason);
-
-        if (action === protocol.CloseAction.FATAL) {
-          throw new RealtimeError(`The realtime server refused the connection: ${reason}`);
+        if (loss.action === protocol.CloseAction.FATAL) {
+          throw new RealtimeError(`The realtime server refused the connection: ${loss.message}`, {
+            closeCode: loss.closeCode,
+          });
         }
+        this.reportLoss(loss);
         if (this.sessionSubscribed) attempt = 0; // the connection worked, so start the backoff sequence over
-        const delay = action === protocol.CloseAction.RECONNECT && attempt === 0 ? 0 : this.backoff(attempt);
+        const delay = loss.action === protocol.CloseAction.RECONNECT && attempt === 0 ? 0 : this.backoff(attempt);
         attempt += 1;
-        this.logger.warn(`Realtime connection lost (${reason}); reconnecting in ${delayText(delay)}`);
+        this.logger.warn(`Realtime connection lost (${loss.message}); reconnecting in ${delayText(delay)}`);
         await sleep(delay, signal);
       }
     } catch (err) {
       if (signal.aborted) return;
-      this.fatal = err;
+      this.fail(err);
       this.logger.warn(`Realtime connection stopped: ${err instanceof Error ? err.message : String(err)}`);
       this.stop(err);
     }
@@ -545,8 +667,10 @@ export class Engine {
       this.onSubscribed();
       await this.listen(conn, activityTimeout, signal);
     } catch (err) {
-      if (err instanceof ConnectionClosedError) throw connectionClosedAsLost(err);
-      throw err;
+      const classified = this.toLoss(err);
+      // Report the loss before the (possibly slow) close handshake, so `state` changes at once.
+      if (classified instanceof ConnectionLost && !signal.aborted) this.reportLoss(classified);
+      throw classified;
     } finally {
       await conn.close();
     }
@@ -596,18 +720,18 @@ export class Engine {
       if (message === undefined) break;
       if (message.channel !== this.channel) continue;
       if (message.event === protocol.SUBSCRIPTION_SUCCEEDED) return;
-      if (message.event === protocol.SUBSCRIPTION_ERROR) throw subscriptionRefused(this.channel, message.data);
+      if (message.event === protocol.SUBSCRIPTION_ERROR) throw this.subscriptionRefused(message.data);
     }
-    throw new ConnectionLost(protocol.CloseAction.BACKOFF, `no answer to the subscription of ${this.channel}`);
+    throw new ConnectionLost(protocol.CloseAction.BACKOFF, this.redact(`no answer to the subscription of ${this.channel}`));
   }
 
   private onSubscribed(): void {
     const reconnect = this.subscribedOnce;
     this.subscribedOnce = true;
     this.sessionSubscribed = true;
-    this.isConnected = true;
-    this.lastError = undefined;
+    this.lastConnectError = undefined;
     this.ready = true;
+    this.setState('connected');
     this.resolveReady?.();
     if (reconnect) {
       this.logger.debug?.('Realtime connection restored');
@@ -627,7 +751,7 @@ export class Engine {
       if (message.event === protocol.STATUS_EVENT && message.channel === this.channel) {
         this.onStatusEvent(message);
       } else if (message.event === protocol.SUBSCRIPTION_ERROR && message.channel === this.channel) {
-        throw subscriptionRefused(this.channel, message.data);
+        throw this.subscriptionRefused(message.data);
       }
     }
   }
@@ -643,9 +767,21 @@ export class Engine {
     this.dispatch(event, event.request_id);
   }
 
+  private subscriptionRefused(data: unknown): RealtimeError {
+    const status = isRecord(data) ? data.status : undefined;
+    const hint =
+      status === 401 || status === 403
+        ? ' Check that clientId is the Client ID of the account that owns this API key.'
+        : '';
+    const message = this.redact(`Subscription to ${this.channel} was refused: ${protocol.errorText(data)}.${hint}`);
+    return new RealtimeError(message, {
+      statusCode: typeof status === 'number' && Number.isInteger(status) ? status : undefined,
+    });
+  }
+
   private onPusherError(message: protocol.Message): void {
     const code = protocol.errorCode(message.data);
-    const text = protocol.errorText(message.data);
+    const text = this.redact(protocol.errorText(message.data));
     if (protocol.closeAction(code) === protocol.CloseAction.FATAL) {
       throw new RealtimeError(`The realtime server refused the connection: ${text} (code ${code})`, {
         closeCode: code,
@@ -659,28 +795,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function subscriptionRefused(channel: string, data: unknown): RealtimeError {
-  const status = isRecord(data) ? data.status : undefined;
-  const hint =
-    status === 401 || status === 403
-      ? ' Check that clientId is the Client ID of the account that owns this API key.'
-      : '';
-  return new RealtimeError(`Subscription to ${channel} was refused: ${protocol.errorText(data)}.${hint}`, {
-    statusCode: typeof status === 'number' && Number.isInteger(status) ? status : undefined,
-  });
-}
 
 /** Turn a closed connection into a reconnect decision (or a fatal error). */
-function connectionClosedAsLost(err: ConnectionClosedError): Error {
+function connectionClosedAsLost(err: ConnectionClosedError, redact: (text: string) => string): Error {
   const code = err.code;
-  const reason = err.reason || 'connection closed';
+  const reason = redact(err.reason || 'connection closed');
   const action = protocol.closeAction(code);
   if (action === protocol.CloseAction.FATAL) {
     return new RealtimeError(`The realtime server refused the connection: ${reason} (code ${code})`, {
       closeCode: code,
     });
   }
-  return new ConnectionLost(action, code !== undefined ? `${reason} (code ${code})` : reason);
+  return new ConnectionLost(action, code !== undefined ? `${reason} (code ${code})` : reason, code);
 }
 
 /** Network-level failures are worth retrying; SDK errors (refused auth, ...) and bugs are not. */

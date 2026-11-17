@@ -185,8 +185,8 @@ describe('connect', () => {
     expect(String(rt)).not.toContain(TEST_API_KEY);
     expect(inspect(rt)).not.toContain(TEST_API_KEY);
     await rt.connect();
-    expect(String(rt)).toContain('connected=true');
-    expect(inspect(rt)).toContain('connected=true');
+    expect(String(rt)).toContain('state=connected');
+    expect(inspect(rt)).toContain('state=connected');
     expect(inspect(rt)).not.toContain(TEST_API_KEY);
   });
 
@@ -345,7 +345,8 @@ describe('connect failures', () => {
     const err = (await makeRt().connect().catch((e: unknown) => e)) as RealtimeError;
     expect(err).toBeInstanceOf(RealtimeError);
     expect(err.message).toMatch(/clientId/);
-    expect(err.message).toContain(CHANNEL);
+    expect(err.message).toContain('private-client.***');
+    expect(err.message).not.toContain(CLIENT_ID);
     expect(err.statusCode).toBe(401);
   });
 
