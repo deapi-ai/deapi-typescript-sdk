@@ -1,4 +1,4 @@
-// Minimal "bring your own key" page for deapi-sdk: no framework, no bundler.
+// Minimal "bring your own key" page for @deapi/sdk: no framework, no bundler.
 //
 // The API key lives only in the memory of this tab (the <input> and the client object). It is never
 // written to localStorage / sessionStorage / cookies / the URL, never logged, and errors shown on the

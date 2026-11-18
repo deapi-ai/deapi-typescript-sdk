@@ -2,7 +2,7 @@
 
 Runnable TypeScript scripts for the DeAPI SDK. They import the SDK from `../src/index.js`, so they
 run against the source in this repository without a build. In your own project, import from
-`deapi-sdk` instead.
+`@deapi/sdk` instead.
 
 Most examples submit real jobs and **cost credits**. Check the price quotes they print first.
 

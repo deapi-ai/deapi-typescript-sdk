@@ -14,7 +14,7 @@ exposed, revoke it in your DeAPI dashboard first.
 
 ## Supported versions
 
-Security fixes are released for the latest minor version of `deapi-sdk` on npm.
+Security fixes are released for the latest minor version of `@deapi/sdk` on npm.
 
 ## Scope
 

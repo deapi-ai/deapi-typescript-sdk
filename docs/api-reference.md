@@ -1,9 +1,9 @@
 # DeAPI TypeScript SDK: API Reference
 
-Reference for the classes, methods and types exported by the `deapi-sdk` package. The SDK targets
+Reference for the classes, methods and types exported by the `@deapi/sdk` package. The SDK targets
 deAPI API **v2**. The HTTP API itself is documented at <https://docs.deapi.ai>.
 
-Install: `npm install deapi-sdk`.
+Install: `npm install @deapi/sdk`.
 
 ## Table of Contents
 
@@ -37,7 +37,7 @@ Install: `npm install deapi-sdk`.
 ### `DeapiClient`
 
 ```ts
-import { DeapiClient } from 'deapi-sdk';
+import { DeapiClient } from '@deapi/sdk';
 
 const client = new DeapiClient({
   apiKey?: string,                 // falls back to DEAPI_API_KEY. Format: sk-dp-<id>-<secret>
@@ -774,7 +774,7 @@ const InferenceType = { TXT2IMG: 'txt2img', IMG2IMG: 'img2img', TXT2AUDIO: 'txt2
 
 ## Errors
 
-Import everything from the package root: `import { ... } from 'deapi-sdk'`.
+Import everything from the package root: `import { ... } from '@deapi/sdk'`.
 
 ```
 DeapiError                              // .message  .statusCode  .body  .code  .cause
@@ -876,7 +876,7 @@ import {
   verifySignature, constructEvent,                 // sync: Node.js crypto (Node.js 20.16+, Bun, Deno)
   verifySignatureAsync, constructEventAsync,       // async: WebCrypto, every runtime
   InvalidSignatureError,
-} from 'deapi-sdk';
+} from '@deapi/sdk';
 ```
 
 HMAC-SHA256 with a constant-time comparison. The `...Async` variants take the same options, return

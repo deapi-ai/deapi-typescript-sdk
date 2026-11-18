@@ -57,10 +57,10 @@ with JavaScript idioms where they differ (see [Differences from the Python SDK](
 ## Installation
 
 ```bash
-npm install deapi-sdk
+npm install @deapi/sdk
 # or
-pnpm add deapi-sdk
-yarn add deapi-sdk
+pnpm add @deapi/sdk
+yarn add @deapi/sdk
 ```
 
 Requires Node.js 20.16 or newer (or Deno, Bun, an edge runtime or a browser; see
@@ -69,7 +69,7 @@ install [`ws`](https://www.npmjs.com/package/ws) and pass it in (see
 [Real-time updates](#real-time-updates-websocket)). The package has no dependencies and imports no
 Node.js built-in statically, so bundlers (Vite, webpack, esbuild, Next.js) need no polyfills.
 
-> Other npm packages with "deapi" in their name are not this SDK. Install `deapi-sdk`.
+> Other npm packages with "deapi" in their name are not this SDK. Install `@deapi/sdk`.
 
 ## API keys
 
@@ -90,7 +90,7 @@ user pastes their own key are the exception; see [Browser / frontend apps (BYOK)
 ESM / TypeScript:
 
 ```ts
-import { DeapiClient } from 'deapi-sdk';
+import { DeapiClient } from '@deapi/sdk';
 
 const client = new DeapiClient({ apiKey: process.env.DEAPI_API_KEY });
 
@@ -109,7 +109,7 @@ console.log(result.result_url);
 CommonJS:
 
 ```js
-const { DeapiClient } = require('deapi-sdk');
+const { DeapiClient } = require('@deapi/sdk');
 
 async function main() {
   const client = new DeapiClient(); // reads DEAPI_API_KEY
@@ -208,7 +208,7 @@ Method names, client options and helper options are camelCase. Job methods resol
 ### Image generation
 
 ```ts
-import { DeapiClient, fileFromPath } from 'deapi-sdk';
+import { DeapiClient, fileFromPath } from '@deapi/sdk';
 
 const client = new DeapiClient();
 
@@ -464,7 +464,7 @@ If `wait()` runs past `maxWait` it throws `JobTimeoutError`, but **the job keeps
 it any time, also from another process, with just the request id:
 
 ```ts
-import { JobTimeoutError } from 'deapi-sdk';
+import { JobTimeoutError } from '@deapi/sdk';
 
 try {
   result = await job.wait({ maxWait: 60_000 });
@@ -524,7 +524,7 @@ Instead of polling, follow your jobs live over one WebSocket connection. Open it
 submitting jobs so no event is missed:
 
 ```ts
-import { DeapiClient } from 'deapi-sdk';
+import { DeapiClient } from '@deapi/sdk';
 
 const client = new DeapiClient();
 const rt = client.realtime('your-client-id');
@@ -627,7 +627,7 @@ There are two variants with the same arguments and results:
 
 ```ts
 import express from 'express';
-import { constructEvent, InvalidSignatureError } from 'deapi-sdk';
+import { constructEvent, InvalidSignatureError } from '@deapi/sdk';
 
 const app = express();
 
@@ -661,7 +661,7 @@ app.post('/webhooks/deapi', express.raw({ type: 'application/json' }), (req, res
 **Cloudflare Worker** / Deno / Bun handler, with the WebCrypto variant:
 
 ```ts
-import { constructEventAsync, InvalidSignatureError } from 'deapi-sdk';
+import { constructEventAsync, InvalidSignatureError } from '@deapi/sdk';
 
 export async function POST(request: Request) {
   const payload = await request.text(); // raw body, before any JSON parsing
@@ -735,7 +735,7 @@ import {
   KeyLimitExceededError,
   RateLimitError,
   ValidationError,
-} from 'deapi-sdk';
+} from '@deapi/sdk';
 
 try {
   const job = await client.images.generate({ prompt: 'a cat', model: 'Flux1schnell' });
@@ -830,7 +830,7 @@ pool) can be shared by many clients with different API keys, e.g. one client per
 
 ```ts
 import { Agent, ProxyAgent } from 'undici';
-import { DeapiClient, type FetchLike } from 'deapi-sdk';
+import { DeapiClient, type FetchLike } from '@deapi/sdk';
 
 // Keep-alive pool shared by every per-user client
 const agent = new Agent({ keepAliveTimeout: 30_000, connections: 50 });
@@ -925,8 +925,8 @@ The package ships its own declarations for ESM and CommonJS. Request parameter t
 `Transcript`, `WebhookEvent`, ...), errors and helpers are exported from the package root:
 
 ```ts
-import type { ClientOptions, FetchLike, FileInput, JobResult, PriceResult, WaitOptions } from 'deapi-sdk';
-import { JobStatus, InferenceType } from 'deapi-sdk';
+import type { ClientOptions, FetchLike, FileInput, JobResult, PriceResult, WaitOptions } from '@deapi/sdk';
+import { JobStatus, InferenceType } from '@deapi/sdk';
 
 if (result.status === JobStatus.DONE) {
   /* ... */
@@ -965,7 +965,7 @@ a browser.
 `new DeapiClient()` therefore throws in a browser page or web worker unless you opt in:
 
 ```ts
-import { DeapiClient } from 'deapi-sdk';
+import { DeapiClient } from '@deapi/sdk';
 
 // `userKey` comes from an input the user filled in; keep it in memory only.
 const client = new DeapiClient({ apiKey: userKey, dangerouslyAllowBrowser: true });

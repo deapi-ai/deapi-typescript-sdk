@@ -1,6 +1,6 @@
 # deapi-sdk-ts
 
-Public TypeScript / Node.js SDK for the DeAPI API (v2), published to npm as `deapi-sdk` (GitHub repo: `deapi-ai/deapi-typescript-sdk`).
+Public TypeScript / Node.js SDK for the DeAPI API (v2), published to npm as `@deapi/sdk` (GitHub repo: `deapi-ai/deapi-typescript-sdk`).
 It is a port of the official Python SDK; behaviour should match it unless a JS idiom says otherwise.
 
 ## PUBLIC REPOSITORY — leak check before EVERY commit
