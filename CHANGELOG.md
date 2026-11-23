@@ -7,7 +7,7 @@ All notable changes to this project are documented in this file. The format foll
 ## [0.1.0] - Unreleased
 
 Initial release: a TypeScript / Node.js port of the official DeAPI Python SDK, at feature parity
-with Python SDK 0.5.2 (deAPI API v2).
+with Python SDK 0.6.1 (deAPI API v2).
 
 ### Added
 
@@ -25,10 +25,22 @@ with Python SDK 0.5.2 (deAPI API v2).
 - `Job.wait()` with exponential backoff, `onStatus` and `AbortSignal` support; `JobTimeoutError`
   carries the `requestId` to resume with `client.jobs.get(requestId).wait()`.
 - Real-time job status over WebSocket (`client.realtime()`), using the global `WebSocket` or an
-  injected implementation such as `ws`. Observable connection state: `rt.state`
-  (`idle` / `connecting` / `connected` / `reconnecting` / `closed` / `failed`), `rt.lastError` and an
-  `onStateChange` option (errors never carry the API key or client ID). `authUrl` option
-  (`DEAPI_WS_AUTH_URL`) overrides the channel authorization endpoint, which receives the API key.
+  injected implementation such as `ws`. No settings are needed: `clientId`, `wsUrl` and `appKey` are
+  each taken from the argument, then `DEAPI_CLIENT_ID` / `DEAPI_WS_URL` / `DEAPI_WS_APP_KEY`, then
+  the account's `GET /websocket` response, which `connect()` requests once and only when something is
+  still missing (reconnects reuse it; concurrent `connect()` calls share it; `close()` cancels it).
+  There is no hard-coded WebSocket server. `rt.clientId` is `undefined` until `connect()` when it is
+  discovered. A failed discovery request throws the usual API error and leaves the session `idle`
+  (retryable); an unusable response throws `RealtimeError`. `client.realtime(options)` is accepted
+  besides `client.realtime(clientId, options)`.
+- `client.websocketConfig()` returns the account's realtime connection settings (`GET /websocket`,
+  any API key, no secrets) as `WebSocketConfig` / `WebSocketConnection` (with a computed
+  `connection.url`); `parseWebSocketConfig()` validates such a body.
+- Observable realtime connection state: `rt.state` (`idle` / `connecting` / `connected` /
+  `reconnecting` / `closed` / `failed`), `rt.lastError` and an `onStateChange` option (errors never
+  carry the API key or client ID, discovered or not). `authUrl` option (`DEAPI_WS_AUTH_URL`)
+  overrides the channel authorization endpoint, which receives the API key; without it the
+  discovered `auth_endpoint` is used, else `{baseUrl}/broadcasting/auth`.
 - Webhook helpers `verifySignature()` and `constructEvent()` (HMAC-SHA256, timestamp tolerance).
 - Typed error hierarchy matching the Python SDK, with the API's machine-readable `code` on every
   error.

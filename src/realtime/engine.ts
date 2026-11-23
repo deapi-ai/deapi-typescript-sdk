@@ -62,7 +62,7 @@ export function resolveWebSocket(injected: WebSocketConstructor | undefined): We
   if (typeof global === 'function') return global as WebSocketConstructor;
   throw new RealtimeError(
     'No WebSocket implementation found. Use Node.js >= 22 (global WebSocket) or pass one in the realtime ' +
-      "options, e.g. `import WebSocket from 'ws'; client.realtime(clientId, { WebSocket })`.",
+      "options, e.g. `import WebSocket from 'ws'; client.realtime({ WebSocket })`.",
   );
 }
 
@@ -352,8 +352,10 @@ function delayText(ms: number): string {
 }
 
 export interface EngineOptions {
-  url: string;
-  channel: string;
+  /** Connection URL; may be left empty and set later with {@link Engine.configure}. */
+  url?: string | undefined;
+  /** Private channel; may be left empty and set later with {@link Engine.configure}. */
+  channel?: string | undefined;
   authorize: Authorizer;
   userAgent: string;
   /** In ms. */
@@ -377,8 +379,8 @@ export interface EngineOptions {
 
 /** Keeps one authorized subscription to a private channel alive until closed. @internal */
 export class Engine {
-  private readonly url: string;
-  private readonly channel: string;
+  private url: string;
+  private channel: string;
   private readonly authorize: Authorizer;
   private readonly userAgent: string;
   private readonly connectTimeout: number;
@@ -411,11 +413,11 @@ export class Engine {
   private currentState: RealtimeState = 'idle';
   private latestError: Error | undefined;
   private readonly onStateChange: StateChangeCallback | undefined;
-  private readonly secretPatterns: RegExp[];
+  private readonly secretPatterns: RegExp[] = [];
 
   constructor(options: EngineOptions) {
-    this.url = options.url;
-    this.channel = options.channel;
+    this.url = options.url ?? '';
+    this.channel = options.channel ?? '';
     this.authorize = options.authorize;
     this.userAgent = options.userAgent;
     this.connectTimeout = options.connectTimeout;
@@ -425,10 +427,36 @@ export class Engine {
     this.pongTimeout = options.pongTimeout ?? 30_000;
     this.maxActivityTimeout = options.maxActivityTimeout ?? 120_000;
     this.onStateChange = options.onStateChange;
-    this.secretPatterns = (options.secrets ?? [])
-      .filter((s): s is string => typeof s === 'string' && s.length > 0)
-      // Whole tokens only, so a short ID does not mangle unrelated text.
-      .map((s) => new RegExp(`(?<![A-Za-z0-9_-])${escapeRegExp(s)}(?![A-Za-z0-9_-])`, 'g'));
+    for (const secret of options.secrets ?? []) this.addSecret(secret);
+  }
+
+  /** Never show `value` in error messages or logs (e.g. a Client ID learned at connect time). @internal */
+  addSecret(value: string | undefined): void {
+    if (typeof value !== 'string' || value.length === 0) return;
+    // Whole tokens only, so a short ID does not mangle unrelated text.
+    this.secretPatterns.push(new RegExp(`(?<![A-Za-z0-9_-])${escapeRegExp(value)}(?![A-Za-z0-9_-])`, 'g'));
+  }
+
+  /** Set the target when it was not known at construction (discovered at connect time). */
+  configure(url: string, channel: string): void {
+    if (this.started) throw new RealtimeError('Cannot reconfigure a started realtime session.');
+    this.url = url;
+    this.channel = channel;
+  }
+
+  /** True once a URL and a channel are set. */
+  get configured(): boolean {
+    return this.url !== '' && this.channel !== '';
+  }
+
+  /** Throw what {@link start} would throw for a session that was already started or closed. */
+  checkStartable(): void {
+    if (this.started) {
+      throw new RealtimeError('This realtime session was already started; create a new one to reconnect.');
+    }
+    if (this.currentState === 'closed') {
+      throw new RealtimeError('This realtime session was closed; create a new one to connect.');
+    }
   }
 
   // -- state -------------------------------------------------------------
@@ -548,7 +576,7 @@ export class Engine {
     if (!this.started) {
       throw new RealtimeError(
         'The realtime session is not connected. Call `await rt.connect()` first ' +
-          '(e.g. `await using rt = await client.realtime(clientId).connect()`).',
+          '(e.g. `await using rt = await client.realtime().connect()`).',
       );
     }
   }
@@ -560,13 +588,11 @@ export class Engine {
    * refused connection) are thrown right away.
    */
   async start(): Promise<void> {
-    if (this.started) {
-      throw new RealtimeError('This realtime session was already started; create a new one to reconnect.');
-    }
-    if (this.currentState === 'closed') {
-      throw new RealtimeError('This realtime session was closed; create a new one to connect.');
-    }
+    this.checkStartable();
     const WS = resolveWebSocket(this.webSocket);
+    if (!this.configured) {
+      throw new RealtimeError('The realtime session has no WebSocket URL or channel configured.');
+    }
     this.started = true;
     const controller = new AbortController();
     this.abortController = controller;

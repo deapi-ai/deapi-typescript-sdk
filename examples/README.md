@@ -32,7 +32,7 @@ Requires Node.js 20.16+. `realtime_status.ts` needs Node.js 22+ for the global `
 | [`transcription.ts`](transcription.ts) | JSON and plain-text transcripts from a URL, price quotes | `npx tsx examples/transcription.ts interview.mp3` |
 | [`tts_and_audio.ts`](tts_and_audio.ts) | Text-to-speech and price quotes; voice cloning; music | `voice_sample.wav` argument; `COMPOSE=1` |
 | [`video_generation.ts`](video_generation.ts) | Text-to-video; image-to-video, audio-to-video and upscale of your files | `FIRST_FRAME`, `LAST_FRAME`, `AUDIO`, `VIDEO` env vars |
-| [`realtime_status.ts`](realtime_status.ts) | Live progress over WebSocket; `--watch` prints every event on your channel | `DEAPI_CLIENT_ID` |
+| [`realtime_status.ts`](realtime_status.ts) | Live progress over WebSocket; `--watch` prints every event on your channel | optional `DEAPI_CLIENT_ID` |
 | [`webhook_server.ts`](webhook_server.ts) | `node:http` server that verifies and handles webhook deliveries | `DEAPI_WEBHOOK_SECRET`, `PORT` |
 
 Local files are always read with `fileFromPath()`: the SDK never treats a plain string as a file
@@ -42,7 +42,7 @@ path.
 
 [`browser/`](browser/) is a framework-free page where the user pastes **their own** API key (kept in
 memory only, never stored or logged), lists text-to-image models, gets a price quote and generates
-an image, with real-time progress when a Client ID is entered (else polling). It imports the built
+an image, with real-time progress over WebSocket (polling if the socket cannot open). It imports the built
 package, so build first and serve the repository root over HTTP (module scripts do not load from
 `file://`):
 

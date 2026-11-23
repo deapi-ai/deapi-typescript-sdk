@@ -234,7 +234,9 @@ describe('connect', () => {
     vi.stubGlobal('WebSocket', undefined);
     const rt = client.realtime(CLIENT_ID, { wsUrl: 'ws://127.0.0.1:1', appKey: APP_KEY });
     await expect(rt.connect()).rejects.toThrow(RealtimeError);
-    await expect(client.realtime(CLIENT_ID).connect()).rejects.toThrow(/WebSocket.*ws/s);
+    await expect(client.realtime(CLIENT_ID, { wsUrl: server.url, appKey: APP_KEY }).connect()).rejects.toThrow(
+      /WebSocket.*ws/s,
+    );
   });
 
   it('uses globalThis.WebSocket by default', async () => {
@@ -271,13 +273,30 @@ describe('settings', () => {
     expect(server.subscriptions[0]![0]).toBe('private-client.from-env');
   });
 
-  it('requires a client id', () => {
-    expect(() => client.realtime()).toThrow(/DEAPI_CLIENT_ID/);
+  it('constructs without any settings and without I/O', () => {
+    const rt = client.realtime();
+    expect(rt.clientId).toBeUndefined();
+    expect(String(rt)).toBe('Realtime(clientId=undefined, state=idle)');
+    expect(mock.calls).toHaveLength(0);
   });
 
   it('treats a blank DEAPI_CLIENT_ID as missing', () => {
     process.env.DEAPI_CLIENT_ID = '   ';
-    expect(() => client.realtime()).toThrow(/DEAPI_CLIENT_ID/);
+    expect(client.realtime().clientId).toBeUndefined();
+  });
+
+  it('a blank clientId argument falls back to DEAPI_CLIENT_ID', () => {
+    process.env.DEAPI_CLIENT_ID = 'from-env';
+    expect(client.realtime('  ').clientId).toBe('from-env');
+  });
+
+  it('accepts the options as the only argument', async () => {
+    withAuth();
+    process.env.DEAPI_CLIENT_ID = CLIENT_ID;
+    const rt = fast(client.realtime({ wsUrl: server.url, appKey: APP_KEY, WebSocket: server.WebSocket }));
+    await rt.connect();
+    expect(rt.clientId).toBe(CLIENT_ID);
+    expect(server.subscriptions[0]![0]).toBe(CHANNEL);
   });
 
   it('accepts a numeric client id', async () => {
@@ -296,7 +315,7 @@ describe('settings', () => {
     expect(server.lastPath).toBe(`/app/${APP_KEY}`);
   });
 
-  it('defaults to the production server', async () => {
+  it('has no built-in server: a client id alone asks the API where to connect', async () => {
     let url = '';
     class Capture {
       readyState = 0;
@@ -305,13 +324,30 @@ describe('settings', () => {
         throw new Error('stop here');
       }
     }
+    mock.on('GET', 'websocket', {
+      json: {
+        data: {
+          client_id: 'other',
+          channel: 'private-client.other',
+          event: protocol.STATUS_EVENT,
+          connection: { protocol: 'pusher', key: 'k', host: 'ws.example.test', port: 443, tls: true },
+        },
+      },
+    });
     const rt = client.realtime(CLIENT_ID, { connectTimeout: 50, WebSocket: Capture as any });
     await expect(rt.connect()).rejects.toThrow(RealtimeError);
-    expect(url.startsWith(`${protocol.DEFAULT_WS_URL}/app/${protocol.DEFAULT_APP_KEY}?protocol=7`)).toBe(true);
+    expect(mock.callsTo('/api/v2/websocket')).toHaveLength(1);
+    expect(url.startsWith('wss://ws.example.test/app/k?protocol=7')).toBe(true);
+    expect(rt.clientId).toBe(CLIENT_ID);
   });
 
   it('rejects an invalid wsUrl', () => {
     expect(() => client.realtime(CLIENT_ID, { wsUrl: 'https://example.test' })).toThrow(/wsUrl/);
+  });
+
+  it('rejects an invalid DEAPI_WS_URL at construction', () => {
+    process.env.DEAPI_WS_URL = 'https://example.test';
+    expect(() => client.realtime()).toThrow(/wsUrl/);
   });
 
   it('rejects a non-positive connectTimeout', () => {

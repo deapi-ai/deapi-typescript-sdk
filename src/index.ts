@@ -130,6 +130,8 @@ export {
 } from './transcript.js';
 export type { Transcript, TranscriptSegment, TranscriptWord, ParseTranscriptOptions } from './transcript.js';
 export { parseVideoDescription } from './types/video.js';
+export { parseWebSocketConfig } from './realtime/discovery.js';
+export type { WebSocketConfig, WebSocketConnection } from './types/websocket.js';
 export type {
   Text2VideoParams,
   Img2VideoParams,

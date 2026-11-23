@@ -32,8 +32,14 @@ describe('buildUrl', () => {
     'rejects invalid wsUrl %j',
     (bad) => {
       expect(() => protocol.buildUrl(bad, 'key', '1')).toThrow(/wsUrl/);
+      expect(() => protocol.checkWsUrl(bad)).toThrow(/wsUrl/);
     },
   );
+
+  it('checkWsUrl accepts ws:// and wss:// URLs', () => {
+    expect(() => protocol.checkWsUrl('ws://127.0.0.1:6001')).not.toThrow();
+    expect(() => protocol.checkWsUrl('WSS://example.test/path')).not.toThrow();
+  });
 
   it('rejects an empty app key', () => {
     expect(() => protocol.buildUrl('wss://example.test', '', '1')).toThrow(/appKey/);

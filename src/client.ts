@@ -9,6 +9,7 @@ import {
 } from './download.js';
 import { Jobs } from './polling.js';
 import { Realtime, type RealtimeOptions } from './realtime/index.js';
+import { parseWebSocketConfig } from './realtime/discovery.js';
 import { AccountResource } from './resources/account.js';
 import { Audio } from './resources/audio.js';
 import { Embeddings } from './resources/embeddings.js';
@@ -20,6 +21,7 @@ import { Prompts } from './resources/prompts.js';
 import { Transcription } from './resources/transcription.js';
 import { Video } from './resources/video.js';
 import { parseBalance, type Balance } from './types/common.js';
+import type { WebSocketConfig } from './types/websocket.js';
 import { asyncDisposeSymbol, unwrapData } from './utils.js';
 
 /**
@@ -83,6 +85,19 @@ export class DeapiClient {
   }
 
   /**
+   * Realtime WebSocket parameters of this account (`GET /websocket`, any API key).
+   *
+   * Contains the Client ID, channel, event name, authorization endpoint and the connection details
+   * (host, port, TLS, public app key; `connection.url` is computed). No secrets. {@link realtime}
+   * uses it automatically when settings are not supplied. Throws {@link RealtimeError} when the
+   * response is unusable, and the usual API errors (e.g. `AuthenticationError`) when the request fails.
+   */
+  async websocketConfig(options: RequestCallOptions = {}): Promise<WebSocketConfig> {
+    const resp = await this.http.get(this.http.resolveEndpoint('websocket'), options);
+    return parseWebSocketConfig(resp);
+  }
+
+  /**
    * Download a job result (e.g. `result.result_url`) into memory.
    *
    * A plain GET through the client's `fetch`: the API key and `defaultHeaders` are never sent to
@@ -112,11 +127,27 @@ export class DeapiClient {
   /**
    * Real-time job status updates over WebSocket.
    *
-   * `clientId` is the Client ID shown in your deAPI dashboard; when omitted, `DEAPI_CLIENT_ID`
-   * is used. Servers acting for many users should always pass it explicitly. The connection opens
-   * on `connect()` and is closed together with this client.
+   * Every setting is optional. `clientId`, `wsUrl` and `appKey` are each taken from the argument,
+   * else from the environment (`DEAPI_CLIENT_ID`, `DEAPI_WS_URL`, `DEAPI_WS_APP_KEY`; never read in
+   * browsers), else from `GET /websocket` ({@link websocketConfig}), which the SDK calls once at
+   * `connect()` when something is still missing. With all three set, no extra request is made.
+   * `clientId` is the Client ID shown in your deAPI dashboard; servers acting for many users should
+   * pass it explicitly. Creating the session does no I/O; the connection opens on `connect()` and is
+   * closed together with this client.
+   *
+   * @example
+   * await using rt = await client.realtime().connect();
+   * await using mine = await client.realtime('your-client-id', { connectTimeout: 10_000 }).connect();
    */
-  realtime(clientId?: string | number, options: RealtimeOptions = {}): Realtime {
+  realtime(options?: RealtimeOptions): Realtime;
+  realtime(clientId?: string | number | null, options?: RealtimeOptions): Realtime;
+  realtime(
+    clientIdOrOptions?: string | number | null | RealtimeOptions,
+    options: RealtimeOptions = {},
+  ): Realtime {
+    let clientId: string | number | null | undefined;
+    if (typeof clientIdOrOptions === 'object' && clientIdOrOptions !== null) options = clientIdOrOptions;
+    else clientId = clientIdOrOptions;
     const session = new Realtime(this.http, clientId, options);
     this.realtimeSessions.add(session);
     // A closed session is forgotten, so a long-lived client does not keep every session alive.

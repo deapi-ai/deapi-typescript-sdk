@@ -72,7 +72,8 @@ account and key-management endpoints.
 | Member | Returns | Description |
 |--------|---------|-------------|
 | `client.balance()` | `Promise<Balance>` | Account balance (ADMIN key) |
-| `client.realtime(clientId?, options?)` | `Realtime` | Real-time job status session, see [Realtime](#realtime-websocket) |
+| `client.websocketConfig(options?)` | `Promise<WebSocketConfig>` | Realtime WebSocket parameters of the account (`GET /websocket`, any key) |
+| `client.realtime(clientId?, options?)` / `client.realtime(options?)` | `Realtime` | Real-time job status session, see [Realtime](#realtime-websocket) |
 | `client.close()` | `Promise<void>` | Close the realtime sessions this client opened. Safe to call twice |
 | `client[Symbol.asyncDispose]()` | `Promise<void>` | `await using client = new DeapiClient()` support |
 | `client.config` | `ClientConfig` | Resolved, frozen configuration (contains the API key: never log it) |
@@ -629,22 +630,34 @@ Live job status over one WebSocket connection.
 ### `client.realtime()`
 
 ```ts
-const rt: Realtime = client.realtime(clientId?: string | number, {
-  wsUrl?: string,              // falls back to DEAPI_WS_URL (default "wss://soketi.deapi.ai")
-  appKey?: string,             // falls back to DEAPI_WS_APP_KEY (default: the public app key)
+const rt: Realtime = client.realtime(clientId?: string | number, { // or client.realtime({ ... })
+  wsUrl?: string,              // falls back to DEAPI_WS_URL, then discovery
+  appKey?: string,             // falls back to DEAPI_WS_APP_KEY, then discovery
   connectTimeout?: number,     // ms (default 30 000)
   WebSocket?: WebSocketConstructor, // default globalThis.WebSocket; pass the `ws` package on Node 20
-  authUrl?: string,            // falls back to DEAPI_WS_AUTH_URL (default "{baseUrl}/broadcasting/auth")
+  authUrl?: string,            // falls back to DEAPI_WS_AUTH_URL, then the discovered auth_endpoint, then "{baseUrl}/broadcasting/auth"
   onStateChange?: (change: RealtimeStateChange) => unknown, // every state transition; may be async
 });
 ```
 
-`clientId` is the "Client ID" from the dashboard, an opaque string. `DEAPI_CLIENT_ID` is used only
-when the argument is not passed; an explicit argument always wins. Servers handling many users
-should pass it per user. `wsUrl` and `appKey` are only needed for non-production environments.
+Every setting is optional. Per field the precedence is: explicit argument, then the environment
+variable (`DEAPI_CLIENT_ID`, `DEAPI_WS_URL`, `DEAPI_WS_APP_KEY`; blank counts as unset; never read
+in a browser), then the value from `GET /websocket` (`client.websocketConfig()`, below). When
+`clientId`, `wsUrl` and `appKey` are all set, no extra request is made. Otherwise the SDK fetches
+the parameters **once, in `connect()`** (creating the session does no I/O), fills only the missing
+fields and keeps the result for reconnects. Concurrent `connect()` calls share the request, and
+`close()` cancels it. When the Client ID itself was discovered, the server's `channel` is used.
 
-`authUrl` overrides the channel authorization endpoint. It must be an absolute `http://` or
-`https://` URL (validated when the session is created; the value is not echoed in the error).
+`clientId` is the "Client ID" from the dashboard, an opaque string; servers handling many users
+should pass it per user. Until `connect()`, `rt.clientId` is `undefined` if it was neither passed nor
+set in the environment. A failed discovery request throws the normal API error (for example
+`AuthenticationError`) and leaves the session `idle`, so `connect()` can be retried; a malformed
+response, an unsupported `connection.protocol` or an unexpected `event` throws `RealtimeError`.
+A discovered Client ID is redacted from error messages like an explicit one.
+
+`authUrl` overrides the channel authorization endpoint (it also wins over a discovered
+`auth_endpoint`). It must be an absolute `http://` or `https://` URL (validated when the session is
+created; the value is not echoed in the error).
 **It receives your API key** as `Authorization: Bearer ...` (plus the client's `defaultHeaders`) on
 every connect and reconnect, so point it only at a server you trust, such as your own proxy in
 front of the deAPI API. No other request of the session goes there.
@@ -672,16 +685,32 @@ interface RealtimeStateChange {
 | `closed` | `close()` was called (terminal; `connect()` then throws) |
 | `failed` | stopped for good: refused authorization, a 4000-4099 close code, or a `connect()` timeout (terminal; stays `failed` after `close()`) |
 
+### `client.websocketConfig()`
+
+```ts
+const cfg: WebSocketConfig = await client.websocketConfig(options?: RequestCallOptions);
+cfg.client_id                            // UUID string of the account's channel owner
+cfg.channel                              // "private-client.<client_id>"
+cfg.event                                // "request.status.updated"
+cfg.auth_endpoint                        // URL that authorizes the private channel, or null
+cfg.connection.url                       // "wss://host" (port only when non-default); computed by the SDK
+```
+
+`GET /websocket` works with any API key and returns no secrets. It throws `RealtimeError` when the
+response is unusable (the same checks `connect()` applies) and the usual API errors when the request
+fails. `parseWebSocketConfig(body)` validates a body you fetched yourself. See `WebSocketConfig`
+under [Types](#types).
+
 ### `Realtime`
 
 ```ts
 class Realtime {
-  readonly clientId: string;
+  readonly clientId: string | undefined; // undefined until connect() when it is discovered
   readonly connected: boolean;         // is the socket currently up (state === 'connected')
   readonly state: RealtimeState;       // see the table above
   readonly lastError: Error | undefined; // most recent error: the fatal one once failed, else the last transient one (kept after recovery)
-  connect(): Promise<this>;            // open the socket and subscribe to your channel
-  close(): Promise<void>;              // idempotent; pending wait() calls and events() iterators stop
+  connect(): Promise<this>;            // discover missing settings (once), open the socket, subscribe
+  close(): Promise<void>;              // idempotent; cancels a pending discovery; pending wait() calls and events() iterators stop
   [Symbol.asyncDispose](): Promise<void>;
   wait(job: Job | string, options?: {
     onProgress?: (event: JobStatusEvent) => unknown, // may be async; it is awaited
@@ -693,11 +722,10 @@ class Realtime {
 }
 ```
 
-`client.realtime()` throws when neither `clientId` nor `DEAPI_CLIENT_ID` is set. `client.close()`
-closes every session the client opened. With TypeScript 5.2+:
+`client.close()` closes every session the client opened. With TypeScript 5.2+:
 
 ```ts
-await using rt = await client.realtime(clientId).connect();
+await using rt = await client.realtime().connect();
 ```
 
 `wait()` accepts a `Job` or a request id:
@@ -753,6 +781,22 @@ interface PriceResult {
   estimate_basis?: string | null;         // request_params | model_history | model_default | unavailable
 }
 interface Balance { balance: number }
+
+interface WebSocketConnection {          // GET /websocket -> connection
+  protocol: string;                       // "pusher"
+  key: string;                            // public application key (not a secret)
+  host: string;
+  port: number;
+  tls: boolean;
+  url: string;                            // computed: "wss://host" / "ws://host[:port]"
+}
+interface WebSocketConfig {              // GET /websocket
+  client_id: string;
+  channel: string;                        // "private-client.<client_id>"
+  event: string;                          // "request.status.updated"
+  auth_endpoint: string | null;
+  connection: WebSocketConnection;
+}
 interface ModelsResponse { data: ModelInfo[]; links; meta } // meta.current_page, last_page, per_page, total
 interface EnhancePromptResult { prompt: string; negative_prompt?: string | null }
 ```
@@ -989,10 +1033,12 @@ client.http.request<T>(method, url, options): Promise<T>
 | `DEAPI_BASE_URL` | `https://api.deapi.ai` | API base URL |
 | `DEAPI_API_VERSION` | `v2` | API version (only `v2` is accepted) |
 | `DEAPI_FILL_MODEL_DEFAULTS` | on | `0` / `false` / `no` / `off` stops the SDK filling unset parameters from model-card defaults |
-| `DEAPI_CLIENT_ID` | *(none)* | Client ID for `client.realtime()` when `clientId` is not passed |
-| `DEAPI_WS_URL` | `wss://soketi.deapi.ai` | WebSocket URL (non-production environments only) |
-| `DEAPI_WS_APP_KEY` | public app key | WebSocket app key (non-production environments only) |
-| `DEAPI_WS_AUTH_URL` | `{baseUrl}/broadcasting/auth` | Channel authorization endpoint for `client.realtime()` (receives the API key) |
+| `DEAPI_CLIENT_ID` | *(discovered)* | Client ID for `client.realtime()` when `clientId` is not passed |
+| `DEAPI_WS_URL` | *(discovered)* | WebSocket URL override for `client.realtime()` |
+| `DEAPI_WS_APP_KEY` | *(discovered)* | WebSocket app key override for `client.realtime()` |
+| `DEAPI_WS_AUTH_URL` | *(discovered, else `{baseUrl}/broadcasting/auth`)* | Channel authorization endpoint for `client.realtime()` (receives the API key) |
+
+Unset realtime values are fetched from `GET /websocket` at connect time.
 
 Explicit constructor options always win over the environment. In a browser or web worker no
 environment variable is read.

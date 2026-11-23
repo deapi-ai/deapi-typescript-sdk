@@ -153,10 +153,10 @@ const client = new DeapiClient({
 | `fetch` | | `globalThis.fetch` |
 | `defaultHeaders` | | none |
 | `logger` | | `console` |
-| `clientId` (`client.realtime()`) | `DEAPI_CLIENT_ID` | none |
-| `wsUrl` (`client.realtime()`) | `DEAPI_WS_URL` | `wss://soketi.deapi.ai` |
-| `appKey` (`client.realtime()`) | `DEAPI_WS_APP_KEY` | public app key |
-| `authUrl` (`client.realtime()`) | `DEAPI_WS_AUTH_URL` | `{baseUrl}/broadcasting/auth` |
+| `clientId` (`client.realtime()`) | `DEAPI_CLIENT_ID` | discovered from the API |
+| `wsUrl` (`client.realtime()`) | `DEAPI_WS_URL` | discovered from the API |
+| `appKey` (`client.realtime()`) | `DEAPI_WS_APP_KEY` | discovered from the API |
+| `authUrl` (`client.realtime()`) | `DEAPI_WS_AUTH_URL` | discovered from the API, else `{baseUrl}/broadcasting/auth` |
 
 **All durations in the TypeScript SDK are milliseconds** (the Python SDK uses seconds).
 `RateLimitError.retryAfter` is the one exception: it carries the server's `Retry-After` value in
@@ -399,6 +399,7 @@ console.log(`Cost: $${price.price}`);
 
 ```ts
 (await client.balance()).balance;                   // ADMIN key only
+await client.websocketConfig();                     // realtime connection settings (any role)
 
 await client.account.get();                         // balance, currency, auto top-up (ADMIN)
 await client.account.usage({ group_by: 'day' });    // from, to; group_by day|hour|key|type|model
@@ -527,7 +528,7 @@ submitting jobs so no event is missed:
 import { DeapiClient } from '@deapi/sdk';
 
 const client = new DeapiClient();
-const rt = client.realtime('your-client-id');
+const rt = client.realtime(); // no settings needed: the SDK asks the API where to connect
 await rt.connect();
 try {
   const job = await client.images.generate({ prompt: 'a cat in space', model: 'Flux1schnell' });
@@ -545,9 +546,18 @@ try {
 }
 ```
 
-- **`clientId`** is the "Client ID" shown in your deAPI dashboard. It falls back to `DEAPI_CLIENT_ID`
-  only when you do not pass it; an explicit argument always wins. Servers handling many users should
-  pass it explicitly per user. A `clientId` that does not belong to the API key throws `RealtimeError`.
+- **All settings are optional.** `clientId`, `wsUrl` and `appKey` are each taken from the argument,
+  else from `DEAPI_CLIENT_ID` / `DEAPI_WS_URL` / `DEAPI_WS_APP_KEY`, else from the account's
+  `GET /websocket` response (`client.websocketConfig()`). The SDK calls that endpoint once, in
+  `connect()` (never when the session is created), and only when something is still missing; with
+  all three set there is no extra request, and reconnects reuse the result. `rt.clientId` is
+  `undefined` until then if you did not pass one. `clientId` is the "Client ID" shown in your deAPI
+  dashboard; servers handling many users should pass it explicitly per user
+  (`client.realtime(clientId, options)`; `client.realtime(options)` works too). A `clientId` that
+  does not belong to the API key throws `RealtimeError`.
+- **Discovery errors.** A failed `GET /websocket` throws the usual API error (for example
+  `AuthenticationError`) from `connect()` and leaves the session `idle`, so `connect()` can be
+  retried; an unusable response throws `RealtimeError`. `close()` cancels a pending discovery.
 - **`rt.wait(jobOrRequestId, { onProgress, maxWait, pollInterval })`** accepts a `Job` or a request id.
   WebSocket events drive progress and completion; on `done` the SDK fetches the final `JobResult`
   over HTTP (fresh signed `result_url`, all fields).
@@ -565,7 +575,7 @@ try {
   notified of every transition, e.g. to relay it to a browser over SSE:
 
   ```ts
-  const rt = client.realtime(clientId, {
+  const rt = client.realtime({
     onStateChange: ({ state, previous, error }) => sse.send({ state, previous, error: error?.message }),
   });
   ```
@@ -574,13 +584,12 @@ try {
   messages never contain the API key or the client ID (channel names read `private-client.***`).
 - `JobStatusEvent` has `request_id`, `status` (`processing`, repeated while `progress` grows, then
   `done`), `progress` (0-100), `preview` (base64 data URI, image jobs) and `result_url` (only on `done`).
-- `wsUrl` / `appKey` (env `DEAPI_WS_URL` / `DEAPI_WS_APP_KEY`) are only needed for non-production
-  environments.
-- `authUrl` (env `DEAPI_WS_AUTH_URL`, default `{baseUrl}/broadcasting/auth`) overrides the channel
-  authorization endpoint (absolute `http(s)://` URL). **It receives your API key** as
+- `authUrl` (env `DEAPI_WS_AUTH_URL`) overrides the channel authorization endpoint (absolute
+  `http(s)://` URL). Without it the `auth_endpoint` announced by `GET /websocket` is used when
+  discovery ran, else `{baseUrl}/broadcasting/auth`. **It receives your API key** as
   `Authorization: Bearer ...` on every (re)connect, so point it only at a server you trust.
 - `rt.wait()` and `rt.events()` accept a `signal` to stop early. With TypeScript 5.2+ a session can
-  be scoped: `await using rt = await client.realtime(clientId).connect();`.
+  be scoped: `await using rt = await client.realtime().connect();`.
 
 **WebSocket implementation.** The SDK uses the global `WebSocket` (Node.js 22+, Deno, Bun). On
 Node.js 20 install `ws` and pass its constructor:
@@ -588,7 +597,7 @@ Node.js 20 install `ws` and pass its constructor:
 ```ts
 import WebSocket from 'ws';
 
-const rt = client.realtime('your-client-id', { WebSocket });
+const rt = client.realtime({ WebSocket });
 ```
 
 See [`examples/realtime_status.ts`](examples/realtime_status.ts).
@@ -977,7 +986,8 @@ img.src = result.result_url!; // a storage URL: no key needed
 - **Never persist or log the key** (no `localStorage`, cookies or URL parameters). If you must keep
   it across reloads, prefer `sessionStorage` and tell the user. Offer a "forget key" button.
 - **Environment variables are not read** in the browser (not even a bundler's `process.env` shim):
-  pass `apiKey` (and `baseUrl`, `clientId`) explicitly.
+  pass `apiKey` (and `baseUrl`) explicitly. `client.realtime()` discovers the Client ID and the
+  WebSocket server from the API, so it needs no settings there either.
 - **CORS.** The API allows the request headers `Content-Type`, `Authorization`, `X-Acting-As-User`,
   `X-Requested-With`, `Accept` and `Origin`. The SDK sends only those in the browser (it leaves out
   its `User-Agent` there, which would otherwise break the preflight). Any `defaultHeaders` or
@@ -1006,6 +1016,8 @@ memory only, lists models, quotes a price and generates an image with real-time 
 | no public download helper | `client.download()` / `downloadText()` / `downloadStream()` for `result_url` |
 | `api_key=""` falls back to `DEAPI_API_KEY` | an explicitly passed empty / blank / `null` `apiKey` throws (an omitted one still uses `DEAPI_API_KEY`), so a missing per-user key never becomes the server's own key |
 | `with client.realtime(...) as rt` | `await rt.connect()` ... `await rt.close()` |
+| `client.realtime(client_id=None, ws_url=..., app_key=...)` | `client.realtime(clientId?, { wsUrl, appKey, authUrl, ... })` or `client.realtime({ ... })` |
+| `client.websocket_config()`; `cfg.connection.url` is a property | `await client.websocketConfig()`; `cfg.connection.url` is a field computed by the SDK |
 | `pip install "deapi-sdk[ws]"` | global `WebSocket` (Node.js 22+) or `ws` |
 
 ## Examples

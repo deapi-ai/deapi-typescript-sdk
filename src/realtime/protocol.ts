@@ -14,8 +14,6 @@ export const PROTOCOL_VERSION = 7;
 /** Library name sent in the connection URL (`client=` query parameter). */
 export const CLIENT_NAME = 'deapi-ts';
 
-export const DEFAULT_WS_URL = 'wss://soketi.deapi.ai';
-export const DEFAULT_APP_KEY = 'depin-api-prod-key';
 export const BROADCASTING_AUTH_PATH = '/broadcasting/auth';
 
 export const STATUS_EVENT = 'request.status.updated';
@@ -52,13 +50,18 @@ function quoteStrict(value: string): string {
   return encodeURIComponent(value).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 }
 
-/** Build the connection URL: `{wsUrl}/app/{appKey}?protocol=7&client=...&version=...`. */
-export function buildUrl(wsUrl: string, appKey: string, clientVersion: string): string {
+/** Throw unless `wsUrl` is a `ws://` or `wss://` URL. */
+export function checkWsUrl(wsUrl: string): void {
   const match = /^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/?#]*)/.exec(wsUrl);
   const scheme = match?.[1]?.toLowerCase();
   if (!match || (scheme !== 'ws' && scheme !== 'wss') || !match[2]) {
     throw new Error(`wsUrl must be a ws:// or wss:// URL, got ${JSON.stringify(wsUrl)}`);
   }
+}
+
+/** Build the connection URL: `{wsUrl}/app/{appKey}?protocol=7&client=...&version=...`. */
+export function buildUrl(wsUrl: string, appKey: string, clientVersion: string): string {
+  checkWsUrl(wsUrl);
   if (!appKey) throw new Error('appKey must not be empty');
   const query = new URLSearchParams({
     protocol: String(PROTOCOL_VERSION),

@@ -55,6 +55,8 @@ export const ENDPOINTS = {
   // Catalogue and jobs
   models: 'models',
   request_status: 'jobs',
+  // Realtime WebSocket parameters of the calling key's account (any role)
+  websocket: 'websocket',
 } as const;
 
 export type Operation = keyof typeof ENDPOINTS;

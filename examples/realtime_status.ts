@@ -4,12 +4,13 @@
  * Opens one WebSocket connection, submits an image generation and follows its progress live.
  * With --watch it just prints every status event on your channel (all of your jobs).
  *
- * Uses the global WebSocket (Node.js 22+). On Node.js 18 / 20 install `ws` and pass it:
- *   client.realtime(undefined, { WebSocket })   // import WebSocket from 'ws'
+ * Uses the global WebSocket (Node.js 22+). On Node.js 20 install `ws` and pass it:
+ *   client.realtime({ WebSocket })   // import WebSocket from 'ws'
  *
  * Usage:
  *   export DEAPI_API_KEY="sk-dp-<id>-<secret>"
- *   export DEAPI_CLIENT_ID="your-client-id"      # the "Client ID" shown in your deAPI dashboard
+ *   # optional: the "Client ID" shown in your deAPI dashboard (discovered from the API when unset)
+ *   # export DEAPI_CLIENT_ID="your-client-id"
  *   npx tsx examples/realtime_status.ts
  *   npx tsx examples/realtime_status.ts --watch
  */
@@ -21,7 +22,8 @@ function printProgress(event: JobStatusEvent): void {
 }
 
 const client = new DeapiClient({ apiKey: process.env.DEAPI_API_KEY });
-// clientId falls back to DEAPI_CLIENT_ID. Servers acting for many users pass it explicitly.
+// No settings needed: clientId falls back to DEAPI_CLIENT_ID, then to GET /websocket (asked once at
+// connect time). Servers acting for many users pass it explicitly.
 const rt = client.realtime();
 
 try {

@@ -10,6 +10,7 @@ import type { HttpClient } from '../http.js';
 import { Job } from '../polling.js';
 import type { JobResult, JobStatusEvent } from '../types/common.js';
 import { JobStatus } from '../types/enums.js';
+import type { WebSocketConfig } from '../types/websocket.js';
 import { abortError, asyncDisposeSymbol, isPlainObject } from '../utils.js';
 import { VERSION } from '../version.js';
 import {
@@ -21,27 +22,32 @@ import {
   type StateChangeCallback,
   type WebSocketConstructor,
 } from './engine.js';
+import { parseWebSocketConfig } from './discovery.js';
 import * as protocol from './protocol.js';
 
-/** Options for {@link DeapiClient.realtime}. */
+/**
+ * Options for {@link DeapiClient.realtime}. All optional: `wsUrl` and `appKey` (like the Client ID)
+ * are taken from the option, else from the environment, else from `GET /websocket` at connect time.
+ */
 export interface RealtimeOptions {
-  /** WebSocket URL (`ws://` or `wss://`). Default: `DEAPI_WS_URL` or the production server. */
+  /** WebSocket URL (`ws://` or `wss://`). Default: `DEAPI_WS_URL`, else discovered from the API. */
   wsUrl?: string | undefined;
-  /** Pusher app key. Default: `DEAPI_WS_APP_KEY` or the public production key. */
+  /** Pusher app key. Default: `DEAPI_WS_APP_KEY`, else discovered from the API. */
   appKey?: string | undefined;
   /** How long `connect()` may take, in **milliseconds**. Default 30 000. */
   connectTimeout?: number | undefined;
   /**
    * WebSocket implementation. Default: `globalThis.WebSocket` (Node.js >= 22, Deno, Bun, browsers).
    * On older Node.js versions pass the `ws` package: `import WebSocket from 'ws'`, then
-   * `client.realtime(clientId, { WebSocket })`. The SDK calls it as
+   * `client.realtime({ WebSocket })`. The SDK calls it as
    * `new WebSocket(url, [], { headers: { 'User-Agent': ... }, maxPayload })`; WHATWG
    * implementations ignore the third argument. Node's native `globalThis.WebSocket` is called as
    * `new WebSocket(url, { protocols: [], headers })` so the User-Agent header is sent.
    */
   WebSocket?: WebSocketConstructor | undefined;
   /**
-   * Channel authorization endpoint. Default: `DEAPI_WS_AUTH_URL` or `${baseUrl}/broadcasting/auth`.
+   * Channel authorization endpoint. Default: `DEAPI_WS_AUTH_URL`, else the `auth_endpoint` of
+   * `GET /websocket` when discovery ran, else `${baseUrl}/broadcasting/auth`.
    * Must be an absolute `http://` or `https://` URL. **It receives your API key**
    * (`Authorization: Bearer ...`, plus the client's `defaultHeaders`) on every (re)connect, so point
    * it only at a server you trust, e.g. your own proxy in front of the deAPI API.
@@ -53,6 +59,11 @@ export interface RealtimeOptions {
    * May be async (it is not awaited). A callback that throws or rejects is logged and ignored.
    */
   onStateChange?: StateChangeCallback | undefined;
+}
+
+/** An environment variable, trimmed; blank counts as unset. Never read in browsers. */
+function env(name: string): string | undefined {
+  return readEnv(name)?.trim() || undefined;
 }
 
 function resolveAuthUrl(value: string): string {
@@ -177,18 +188,25 @@ class Inbox<T> {
  * Create it with {@link DeapiClient.realtime}, then `connect()`:
  *
  * @example
- * await using rt = await client.realtime(process.env.DEAPI_CLIENT_ID).connect();
+ * await using rt = await client.realtime().connect();
  * const job = await client.images.generate({ prompt: 'a cat in space', model: 'Flux1schnell' });
  * const result = await rt.wait(job, { onProgress: (e) => console.log(e.progress) });
  *
- * The connection subscribes to the private channel of `clientId` (the Client ID shown in your
- * deAPI dashboard), reconnects automatically with backoff and re-authorizes the channel after
- * every reconnect. Call `close()` (or let `await using` / `client.close()` do it) when done.
+ * The connection subscribes to the private channel of the Client ID (shown in your deAPI
+ * dashboard; discovered from the API when not given), reconnects automatically with backoff and
+ * re-authorizes the channel after every reconnect. Call `close()` (or let `await using` /
+ * `client.close()` do it) when done.
  */
 export class Realtime {
   private readonly http: HttpClient;
-  private readonly resolvedClientId: string;
-  private readonly authUrl: string;
+  private resolvedClientId: string | undefined;
+  private readonly wsUrl: string | undefined;
+  private readonly appKey: string | undefined;
+  /** `authUrl` option or `DEAPI_WS_AUTH_URL`; wins over a discovered `auth_endpoint`. */
+  private readonly explicitAuthUrl: string | undefined;
+  private authUrl: string;
+  private discovery: Promise<void> | undefined;
+  private discoveryAbort: AbortController | undefined;
   /** @internal */
   readonly engine: Engine;
   /** @internal After the socket reports done/error, re-check over HTTP this often (ms). Tunable in tests. */
@@ -197,47 +215,88 @@ export class Realtime {
   onClose: (() => void) | undefined = undefined;
 
   /**
-   * Prefer {@link DeapiClient.realtime}. Throws when no client ID is available (argument or
-   * `DEAPI_CLIENT_ID`), `wsUrl` is not a `ws://` / `wss://` URL or `connectTimeout` is not positive.
+   * Prefer {@link DeapiClient.realtime}. Does no I/O. Throws when `wsUrl` (or `DEAPI_WS_URL`) is
+   * not a `ws://` / `wss://` URL, `authUrl` is not an absolute http(s) URL or `connectTimeout` is
+   * not positive.
    */
   constructor(http: HttpClient, clientId?: string | number | null, options: RealtimeOptions = {}) {
     this.http = http;
-    const resolvedId =
-      clientId !== undefined && clientId !== null ? String(clientId).trim() : (readEnv('DEAPI_CLIENT_ID') ?? '').trim();
-    if (!resolvedId) {
-      throw new Error(
-        'clientId is required: pass clientId (the Client ID shown in your deAPI dashboard) ' +
-          'or set the DEAPI_CLIENT_ID environment variable.',
-      );
-    }
     const connectTimeout = options.connectTimeout ?? 30_000;
     checkPositive('connectTimeout', connectTimeout);
-    this.resolvedClientId = resolvedId;
-    const url = protocol.buildUrl(
-      options.wsUrl || readEnv('DEAPI_WS_URL') || protocol.DEFAULT_WS_URL,
-      options.appKey || readEnv('DEAPI_WS_APP_KEY') || protocol.DEFAULT_APP_KEY,
-      VERSION,
-    );
-    const authUrl = options.authUrl || readEnv('DEAPI_WS_AUTH_URL');
+    this.resolvedClientId =
+      (clientId !== undefined && clientId !== null ? String(clientId).trim() : '') || env('DEAPI_CLIENT_ID');
+    this.wsUrl = options.wsUrl || env('DEAPI_WS_URL');
+    this.appKey = options.appKey || env('DEAPI_WS_APP_KEY');
+    if (this.wsUrl !== undefined) protocol.checkWsUrl(this.wsUrl);
+    const authUrl = options.authUrl || env('DEAPI_WS_AUTH_URL');
+    this.explicitAuthUrl = authUrl !== undefined ? resolveAuthUrl(authUrl) : undefined;
     this.authUrl =
-      authUrl !== undefined
-        ? resolveAuthUrl(authUrl)
-        : `${http.config.baseUrl.replace(/\/+$/, '')}${protocol.BROADCASTING_AUTH_PATH}`;
+      this.explicitAuthUrl ?? `${http.config.baseUrl.replace(/\/+$/, '')}${protocol.BROADCASTING_AUTH_PATH}`;
     this.engine = new Engine({
-      url,
-      channel: protocol.channelFor(resolvedId),
       authorize: (socketId, channel, signal) => this.authorize(socketId, channel, signal),
       userAgent: http.config.userAgent,
       connectTimeout,
       WebSocket: options.WebSocket,
       logger: http.logger,
       onStateChange: options.onStateChange,
-      secrets: [http.config.apiKey, resolvedId],
+      secrets: [http.config.apiKey, this.resolvedClientId],
     });
+    if (this.resolvedClientId && this.wsUrl && this.appKey) {
+      this.finish(this.resolvedClientId, this.wsUrl, this.appKey, protocol.channelFor(this.resolvedClientId));
+    }
   }
 
-  /** The Client ID whose private channel this session listens to. */
-  get clientId(): string {
+  private finish(clientId: string, wsUrl: string, appKey: string, channel: string): void {
+    const url = protocol.buildUrl(wsUrl, appKey, VERSION);
+    this.resolvedClientId = clientId;
+    this.engine.configure(url, channel);
+  }
+
+  /** Fill every missing setting from the discovery response (explicit values keep precedence). */
+  private applyDiscovered(discovered: WebSocketConfig): void {
+    const conn = discovered.connection;
+    let clientId: string;
+    let channel: string;
+    if (this.resolvedClientId) {
+      clientId = this.resolvedClientId;
+      channel = protocol.channelFor(clientId);
+    } else {
+      // The server's channel is authoritative for the account it announced.
+      clientId = discovered.client_id.trim();
+      channel = discovered.channel;
+      this.engine.addSecret(clientId);
+    }
+    this.finish(clientId, this.wsUrl ?? conn.url, this.appKey ?? conn.key, channel);
+    if (discovered.auth_endpoint && this.explicitAuthUrl === undefined) this.authUrl = discovered.auth_endpoint;
+  }
+
+  /** `GET /websocket` once (concurrent callers share the request; a failure can be retried). */
+  private discover(): Promise<void> {
+    this.discovery ??= (async () => {
+      const controller = new AbortController();
+      this.discoveryAbort = controller;
+      try {
+        const resp = await this.http.get(this.http.resolveEndpoint('websocket'), { signal: controller.signal });
+        if (controller.signal.aborted) throw controller.signal.reason;
+        if (!this.engine.configured) this.applyDiscovered(parseWebSocketConfig(resp));
+      } catch (err) {
+        this.discovery = undefined;
+        if (controller.signal.aborted) {
+          throw new RealtimeError('This realtime session was closed; create a new one to connect.');
+        }
+        throw err;
+      } finally {
+        if (this.discoveryAbort === controller) this.discoveryAbort = undefined;
+      }
+    })();
+    return this.discovery;
+  }
+
+  /**
+   * The Client ID whose private channel this session listens to, or `undefined` until
+   * {@link connect} when it was neither passed nor set in `DEAPI_CLIENT_ID`.
+   */
+  get clientId(): string | undefined {
     return this.resolvedClientId;
   }
 
@@ -267,18 +326,31 @@ export class Realtime {
   /**
    * Open the connection and subscribe. Throws {@link RealtimeError} if that fails (or the API's
    * error, e.g. {@link AuthenticationError}, when the channel authorization is refused).
-   * Resolves to this session, so `await using rt = await client.realtime(id).connect()` works.
+   * Resolves to this session, so `await using rt = await client.realtime().connect()` works.
+   *
+   * Connection settings that were not supplied are fetched first from `GET /websocket`, once (see
+   * {@link DeapiClient.websocketConfig}); reconnects reuse them. A failed discovery request throws
+   * the API's error (e.g. {@link AuthenticationError}) and leaves the session `idle`, so `connect()`
+   * can be retried; an unusable response throws {@link RealtimeError}.
    */
   async connect(): Promise<this> {
+    if (!this.engine.configured) {
+      this.engine.checkStartable();
+      await this.discover();
+    }
     await this.engine.start();
     return this;
   }
 
-  /** Close the connection. Pending {@link wait} calls and {@link events} iterators stop. Idempotent. */
+  /**
+   * Close the connection (or cancel a pending discovery request). Pending {@link wait} calls and
+   * {@link events} iterators stop. Idempotent.
+   */
   async close(): Promise<void> {
     const onClose = this.onClose;
     this.onClose = undefined;
     onClose?.();
+    this.discoveryAbort?.abort();
     await this.engine.close();
   }
 

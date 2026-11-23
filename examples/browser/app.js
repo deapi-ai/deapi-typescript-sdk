@@ -111,10 +111,14 @@ action(els.generate, async () => {
 
   let rt;
   try {
-    if (clientId) {
-      // Open the socket before submitting so no status event is missed.
-      rt = await c.realtime(clientId).connect();
+    try {
+      // Open the socket before submitting so no status event is missed. Without a Client ID the
+      // SDK asks the API (GET /websocket) where to connect and which channel is yours.
+      rt = await c.realtime(clientId || undefined).connect();
       log('Real-time connection open.');
+    } catch (err) {
+      rt = undefined;
+      log(`No real-time connection (${err.message}); polling instead.`);
     }
     const job = await c.images.generate(params);
     log(`Job submitted: ${job.requestId}`);
