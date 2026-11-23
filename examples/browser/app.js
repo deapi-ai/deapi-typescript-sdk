@@ -149,4 +149,6 @@ els.forget.addEventListener('click', forgetKey);
 window.addEventListener('pagehide', () => {
   client = undefined;
   clientKey = undefined;
+  // Also clear the field, so a back/forward-cache restore does not show the key again.
+  els.apiKey.value = '';
 });
