@@ -28,7 +28,9 @@ with Python SDK 0.6.1 (deAPI API v2).
   injected implementation such as `ws`. No settings are needed: `clientId`, `wsUrl` and `appKey` are
   each taken from the argument, then `DEAPI_CLIENT_ID` / `DEAPI_WS_URL` / `DEAPI_WS_APP_KEY`, then
   the account's `GET /websocket` response, which `connect()` requests once and only when something is
-  still missing (reconnects reuse it; concurrent `connect()` calls share it; `close()` cancels it).
+  still missing (reconnects reuse it; concurrent `connect()` calls share it; `close()` stops
+  waiting for it). The client reuses the response for its other sessions for 5 minutes, where the
+  Python SDK requests it once per session; a failed request is not cached.
   There is no hard-coded WebSocket server. `rt.clientId` is `undefined` until `connect()` when it is
   discovered. A failed discovery request throws the usual API error and leaves the session `idle`
   (retryable); an unusable response throws `RealtimeError`. `client.realtime(options)` is accepted

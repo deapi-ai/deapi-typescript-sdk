@@ -195,6 +195,8 @@ export class HttpClient {
   sleep: (ms: number, signal?: AbortSignal) => Promise<void> = defaultSleep;
   /** Per-client cache slot used by the model-card defaults. @internal */
   cardCache: unknown = undefined;
+  /** Per-client cache slot used by the realtime settings discovery (`GET /websocket`). @internal */
+  websocketDiscovery: unknown = undefined;
   /** Called after every HTTP attempt that got a response (see `ClientOptions.onResponse`). */
   readonly onResponse: ResponseHook | undefined;
 

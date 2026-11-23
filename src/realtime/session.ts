@@ -11,7 +11,7 @@ import { Job } from '../polling.js';
 import type { JobResult, JobStatusEvent } from '../types/common.js';
 import { JobStatus } from '../types/enums.js';
 import type { WebSocketConfig } from '../types/websocket.js';
-import { abortError, asyncDisposeSymbol, isPlainObject } from '../utils.js';
+import { abortError, asyncDisposeSymbol, isPlainObject, untilAborted } from '../utils.js';
 import { VERSION } from '../version.js';
 import {
   Closed,
@@ -22,7 +22,7 @@ import {
   type StateChangeCallback,
   type WebSocketConstructor,
 } from './engine.js';
-import { parseWebSocketConfig } from './discovery.js';
+import { discoveryCache } from './discovery.js';
 import * as protocol from './protocol.js';
 
 /**
@@ -205,7 +205,6 @@ export class Realtime {
   /** `authUrl` option or `DEAPI_WS_AUTH_URL`; wins over a discovered `auth_endpoint`. */
   private readonly explicitAuthUrl: string | undefined;
   private authUrl: string;
-  private discovery: Promise<void> | undefined;
   private discoveryAbort: AbortController | undefined;
   /** @internal */
   readonly engine: Engine;
@@ -270,26 +269,25 @@ export class Realtime {
     if (discovered.auth_endpoint && this.explicitAuthUrl === undefined) this.authUrl = discovered.auth_endpoint;
   }
 
-  /** `GET /websocket` once (concurrent callers share the request; a failure can be retried). */
-  private discover(): Promise<void> {
-    this.discovery ??= (async () => {
-      const controller = new AbortController();
-      this.discoveryAbort = controller;
-      try {
-        const resp = await this.http.get(this.http.resolveEndpoint('websocket'), { signal: controller.signal });
-        if (controller.signal.aborted) throw controller.signal.reason;
-        if (!this.engine.configured) this.applyDiscovered(parseWebSocketConfig(resp));
-      } catch (err) {
-        this.discovery = undefined;
-        if (controller.signal.aborted) {
-          throw new RealtimeError('This realtime session was closed; create a new one to connect.');
-        }
-        throw err;
-      } finally {
-        if (this.discoveryAbort === controller) this.discoveryAbort = undefined;
+  /**
+   * Fill the missing settings from `GET /websocket`, through the client's shared discovery cache
+   * (one request for concurrent callers; a failure is not cached, so it can be retried). `close()`
+   * stops waiting for it.
+   */
+  private async discover(): Promise<void> {
+    const controller = new AbortController();
+    this.discoveryAbort = controller;
+    try {
+      const config = await untilAborted(discoveryCache(this.http).get(this.http), controller.signal);
+      if (!this.engine.configured) this.applyDiscovered(config);
+    } catch (err) {
+      if (controller.signal.aborted) {
+        throw new RealtimeError('This realtime session was closed; create a new one to connect.');
       }
-    })();
-    return this.discovery;
+      throw err;
+    } finally {
+      if (this.discoveryAbort === controller) this.discoveryAbort = undefined;
+    }
   }
 
   /**
@@ -328,8 +326,9 @@ export class Realtime {
    * error, e.g. {@link AuthenticationError}, when the channel authorization is refused).
    * Resolves to this session, so `await using rt = await client.realtime().connect()` works.
    *
-   * Connection settings that were not supplied are fetched first from `GET /websocket`, once (see
-   * {@link DeapiClient.websocketConfig}); reconnects reuse them. A failed discovery request throws
+   * Connection settings that were not supplied are fetched first from `GET /websocket` (see
+   * {@link DeapiClient.websocketConfig}); reconnects reuse them, and the client caches the response
+   * for its other sessions (5 minutes). A failed discovery request throws
    * the API's error (e.g. {@link AuthenticationError}) and leaves the session `idle`, so `connect()`
    * can be retried; an unusable response throws {@link RealtimeError}.
    */
@@ -343,7 +342,7 @@ export class Realtime {
   }
 
   /**
-   * Close the connection (or cancel a pending discovery request). Pending {@link wait} calls and
+   * Close the connection (or stop waiting for a pending discovery). Pending {@link wait} calls and
    * {@link events} iterators stop. Idempotent.
    */
   async close(): Promise<void> {

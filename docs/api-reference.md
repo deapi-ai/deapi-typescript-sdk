@@ -645,8 +645,9 @@ variable (`DEAPI_CLIENT_ID`, `DEAPI_WS_URL`, `DEAPI_WS_APP_KEY`; blank counts as
 in a browser), then the value from `GET /websocket` (`client.websocketConfig()`, below). When
 `clientId`, `wsUrl` and `appKey` are all set, no extra request is made. Otherwise the SDK fetches
 the parameters **once, in `connect()`** (creating the session does no I/O), fills only the missing
-fields and keeps the result for reconnects. Concurrent `connect()` calls share the request, and
-`close()` cancels it. When the Client ID itself was discovered, the server's `channel` is used.
+fields and keeps the result for reconnects. The client reuses the response for its other
+sessions for 5 minutes; concurrent `connect()` calls share one request, a failed request is not cached, and
+`close()` stops waiting for it. `client.websocketConfig()` always makes a fresh request. When the Client ID itself was discovered, the server's `channel` is used.
 
 `clientId` is the "Client ID" from the dashboard, an opaque string; servers handling many users
 should pass it per user. Until `connect()`, `rt.clientId` is `undefined` if it was neither passed nor

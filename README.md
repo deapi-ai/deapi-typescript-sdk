@@ -550,7 +550,8 @@ try {
   else from `DEAPI_CLIENT_ID` / `DEAPI_WS_URL` / `DEAPI_WS_APP_KEY`, else from the account's
   `GET /websocket` response (`client.websocketConfig()`). The SDK calls that endpoint once, in
   `connect()` (never when the session is created), and only when something is still missing; with
-  all three set there is no extra request, and reconnects reuse the result. `rt.clientId` is
+  all three set there is no extra request. Reconnects reuse the result, and the client shares it
+  with its other sessions for 5 minutes (a failed request is not cached). `rt.clientId` is
   `undefined` until then if you did not pass one. `clientId` is the "Client ID" shown in your deAPI
   dashboard; servers handling many users should pass it explicitly per user
   (`client.realtime(clientId, options)`; `client.realtime(options)` works too). A `clientId` that

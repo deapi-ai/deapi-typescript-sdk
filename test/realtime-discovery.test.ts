@@ -9,6 +9,7 @@ import {
   type RealtimeOptions,
   type RealtimeStateChange,
 } from '../src/index.js';
+import { DISCOVERY_TTL_MS, discoveryCache } from '../src/realtime/discovery.js';
 import { websocketUrl } from '../src/types/websocket.js';
 import { FakePusherServer, sign } from './fake-pusher.js';
 import { MockFetch, TEST_API_KEY, TEST_BASE_URL, makeClient, type MockResponse, type RecordedRequest } from './helpers.js';
@@ -287,7 +288,7 @@ describe('discovery with the TS extras', () => {
     expect(session.connected).toBe(true);
   });
 
-  it('close() during discovery cancels it: connect() rejects and no socket is opened', async () => {
+  it('close() during discovery stops waiting: connect() rejects and no socket is opened', async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     mock.on('GET', 'websocket', async () => {
@@ -302,9 +303,50 @@ describe('discovery with the TS extras', () => {
     const err = await pending;
     expect(err).toBeInstanceOf(RealtimeError);
     expect((err as Error).message).toMatch(/closed/);
-    expect(discoveryCalls()[0]!.signal?.aborted).toBe(true);
     expect(socketUrls).toHaveLength(0);
     expect(session.state).toBe('closed');
+  });
+
+  it('closing one session while discovering does not fail another one sharing the request', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    mock.on('GET', 'websocket', async () => {
+      await gate;
+      return { json: websocketBody(true) };
+    });
+    discoveredAuth();
+    const closing = rt();
+    const staying = rt();
+    const closingConnect = closing.connect().catch((e: unknown) => e);
+    const stayingConnect = staying.connect();
+    await until(() => discoveryCalls().length === 1);
+    await closing.close();
+    release();
+    expect(await closingConnect).toBeInstanceOf(RealtimeError);
+    await stayingConnect;
+    expect(staying.connected).toBe(true);
+    expect(discoveryCalls()).toHaveLength(1);
+  });
+
+  it('sessions of one client reuse the discovered settings for 5 minutes', async () => {
+    discovery();
+    discoveredAuth();
+    const clock = { now: 1_000_000 };
+    discoveryCache(client.http).now = () => clock.now;
+    await rt().connect();
+    await rt().connect();
+    expect(discoveryCalls()).toHaveLength(1);
+    clock.now += DISCOVERY_TTL_MS;
+    await rt().connect();
+    expect(discoveryCalls()).toHaveLength(2);
+  });
+
+  it('client.websocketConfig() always makes a fresh request', async () => {
+    discovery();
+    discoveredAuth();
+    await rt().connect();
+    await client.websocketConfig();
+    expect(discoveryCalls()).toHaveLength(2);
   });
 
   it('connect() after close() fails without a discovery request', async () => {

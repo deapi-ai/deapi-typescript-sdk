@@ -5,6 +5,7 @@
  */
 
 import { RealtimeError } from '../errors.js';
+import type { HttpClient } from '../http.js';
 import { websocketUrl, type WebSocketConfig, type WebSocketConnection } from '../types/websocket.js';
 import { isPlainObject, toNumber, unwrapData } from '../utils.js';
 import * as protocol from './protocol.js';
@@ -111,6 +112,39 @@ export function parseWebSocketConfig(resp: unknown): WebSocketConfig {
     throw new RealtimeError('The WebSocket discovery response has an invalid auth_endpoint (not an http(s) URL).');
   }
   return config;
+}
+
+/** How long a discovered `GET /websocket` response is reused by new realtime sessions (ms). */
+export const DISCOVERY_TTL_MS = 300_000;
+
+/**
+ * The `GET /websocket` response of one HTTP client (and the clients made from it with
+ * `withOptions()`), shared by its realtime sessions for {@link DISCOVERY_TTL_MS}. Concurrent
+ * callers share one request; a failed request is not cached. @internal
+ */
+export class WebSocketDiscoveryCache {
+  private pending: Promise<WebSocketConfig> | undefined;
+  private fetchedAt = 0;
+  now: () => number = () => Date.now();
+
+  get(http: HttpClient): Promise<WebSocketConfig> {
+    if (this.pending !== undefined && this.now() - this.fetchedAt < DISCOVERY_TTL_MS) return this.pending;
+    this.fetchedAt = this.now();
+    const pending = http.get(http.resolveEndpoint('websocket')).then(parseWebSocketConfig);
+    this.pending = pending;
+    pending.catch(() => {
+      if (this.pending === pending) this.pending = undefined;
+    });
+    return pending;
+  }
+}
+
+/** The discovery cache attached to an HTTP client (created on first use). @internal */
+export function discoveryCache(http: HttpClient): WebSocketDiscoveryCache {
+  if (!(http.websocketDiscovery instanceof WebSocketDiscoveryCache)) {
+    http.websocketDiscovery = new WebSocketDiscoveryCache();
+  }
+  return http.websocketDiscovery as WebSocketDiscoveryCache;
 }
 
 function isHttpUrl(value: string): boolean {
