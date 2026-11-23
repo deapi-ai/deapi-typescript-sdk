@@ -22,7 +22,7 @@ import {
   type StateChangeCallback,
   type WebSocketConstructor,
 } from './engine.js';
-import { discoveryCache } from './discovery.js';
+import { checkDiscoveredAuthEndpoint, discoveryCache } from './discovery.js';
 import * as protocol from './protocol.js';
 
 /**
@@ -253,6 +253,9 @@ export class Realtime {
 
   /** Fill every missing setting from the discovery response (explicit values keep precedence). */
   private applyDiscovered(discovered: WebSocketConfig): void {
+    const useAuthEndpoint = Boolean(discovered.auth_endpoint) && this.explicitAuthUrl === undefined;
+    // Checked before anything is applied, so a refused response leaves the session unconfigured.
+    if (useAuthEndpoint) checkDiscoveredAuthEndpoint(discovered.auth_endpoint!, this.http.config.baseUrl);
     const conn = discovered.connection;
     let clientId: string;
     let channel: string;
@@ -266,7 +269,7 @@ export class Realtime {
       this.engine.addSecret(clientId);
     }
     this.finish(clientId, this.wsUrl ?? conn.url, this.appKey ?? conn.key, channel);
-    if (discovered.auth_endpoint && this.explicitAuthUrl === undefined) this.authUrl = discovered.auth_endpoint;
+    if (useAuthEndpoint) this.authUrl = discovered.auth_endpoint!;
   }
 
   /**

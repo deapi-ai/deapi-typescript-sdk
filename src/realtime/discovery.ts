@@ -114,6 +114,33 @@ export function parseWebSocketConfig(resp: unknown): WebSocketConfig {
   return config;
 }
 
+/**
+ * Refuse a discovered `auth_endpoint` the API key must not be sent to. It receives
+ * `Authorization: Bearer <key>` on every (re)connect, so it must be `https://`, or else on exactly
+ * the origin of the client's `baseUrl` (e.g. a local `http://` development server). This means a
+ * plain `http://` endpoint is never accepted for an `https://` API. An explicit `authUrl` /
+ * `DEAPI_WS_AUTH_URL` is the caller's choice and is not checked here. The value is not echoed.
+ */
+export function checkDiscoveredAuthEndpoint(endpoint: string, baseUrl: string): void {
+  const url = new URL(endpoint);
+  if (url.protocol === 'https:') return;
+  let base: URL | undefined;
+  try {
+    base = new URL(baseUrl);
+  } catch {
+    base = undefined;
+  }
+  if (base !== undefined && url.origin === base.origin) return;
+  const why =
+    base?.protocol === 'https:'
+      ? 'is plain http:// while the API is https://'
+      : 'is plain http:// on another origin than the API';
+  throw new RealtimeError(
+    `The WebSocket discovery response has an auth_endpoint that ${why}; the API key is not sent there. ` +
+      'Pass authUrl (or DEAPI_WS_AUTH_URL) to choose the authorization endpoint explicitly.',
+  );
+}
+
 /** How long a discovered `GET /websocket` response is reused by new realtime sessions (ms). */
 export const DISCOVERY_TTL_MS = 300_000;
 

@@ -665,6 +665,13 @@ created; the value is not echoed in the error).
 every connect and reconnect, so point it only at a server you trust, such as your own proxy in
 front of the deAPI API. No other request of the session goes there.
 
+A **discovered** `auth_endpoint` must be `https://`, or on exactly the origin of `baseUrl` (for
+example a local `http://` development API). A plain `http://` endpoint for an `https://` API, or an
+`http://` endpoint on another origin, makes `connect()` throw `RealtimeError` before the API key is
+sent anywhere (the value is not echoed); the session stays `idle` and unconfigured. Pass `authUrl`
+to choose the endpoint explicitly; explicit values are not restricted. The Python SDK has no such
+check.
+
 `onStateChange` is called on every transition, including `reconnecting -> connected`. It may be
 async (it is not awaited); a callback that throws or rejects is logged with `logger.warn` and
 otherwise ignored.

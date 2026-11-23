@@ -588,7 +588,10 @@ try {
 - `authUrl` (env `DEAPI_WS_AUTH_URL`) overrides the channel authorization endpoint (absolute
   `http(s)://` URL). Without it the `auth_endpoint` announced by `GET /websocket` is used when
   discovery ran, else `{baseUrl}/broadcasting/auth`. **It receives your API key** as
-  `Authorization: Bearer ...` on every (re)connect, so point it only at a server you trust.
+  `Authorization: Bearer ...` on every (re)connect, so point it only at a server you trust. For the
+  same reason a discovered `auth_endpoint` is used only if it is `https://` or on the exact origin of
+  `baseUrl` (never plain `http://` for an `https://` API); otherwise `connect()` throws
+  `RealtimeError` and nothing is sent there. An explicit `authUrl` is not restricted this way.
 - `rt.wait()` and `rt.events()` accept a `signal` to stop early. With TypeScript 5.2+ a session can
   be scoped: `await using rt = await client.realtime().connect();`.
 

@@ -42,7 +42,9 @@ with Python SDK 0.6.1 (deAPI API v2).
   `reconnecting` / `closed` / `failed`), `rt.lastError` and an `onStateChange` option (errors never
   carry the API key or client ID, discovered or not). `authUrl` option (`DEAPI_WS_AUTH_URL`)
   overrides the channel authorization endpoint, which receives the API key; without it the
-  discovered `auth_endpoint` is used, else `{baseUrl}/broadcasting/auth`.
+  discovered `auth_endpoint` is used, else `{baseUrl}/broadcasting/auth`. A discovered
+  `auth_endpoint` is refused (`RealtimeError`, nothing sent) unless it is `https://` or on the exact
+  origin of `baseUrl`, since it receives the API key; the Python SDK has no such check.
 - Webhook helpers `verifySignature()` and `constructEvent()` (HMAC-SHA256, timestamp tolerance).
 - Typed error hierarchy matching the Python SDK, with the API's machine-readable `code` on every
   error.
