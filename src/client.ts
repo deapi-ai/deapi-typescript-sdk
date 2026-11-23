@@ -25,7 +25,7 @@ import type { WebSocketConfig } from './types/websocket.js';
 import { asyncDisposeSymbol, unwrapData } from './utils.js';
 
 /**
- * DeAPI client.
+ * deAPI client.
  *
  * `fillModelDefaults` (default on; env `DEAPI_FILL_MODEL_DEFAULTS=0` disables): generation
  * parameters you leave unset (width, height, steps, frames, fps, lang, ...) are taken from the

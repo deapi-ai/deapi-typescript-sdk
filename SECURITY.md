@@ -10,7 +10,7 @@ reproduce and its impact. We will acknowledge the report, keep you informed whil
 and credit you in the release notes if you wish.
 
 Never include a real API key or other credentials in a report. If you believe a key has been
-exposed, revoke it in your DeAPI dashboard first.
+exposed, revoke it in your deAPI dashboard first.
 
 ## Supported versions
 
@@ -18,5 +18,5 @@ Security fixes are released for the latest minor version of `@deapi/sdk` on npm.
 
 ## Scope
 
-This policy covers the SDK in this repository. Issues with the DeAPI service itself can be
+This policy covers the SDK in this repository. Issues with the deAPI service itself can be
 reported the same way; they will be forwarded to the right team.

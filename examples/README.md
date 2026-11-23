@@ -1,6 +1,6 @@
 # Examples
 
-Runnable TypeScript scripts for the DeAPI SDK. They import the SDK from `../src/index.js`, so they
+Runnable TypeScript scripts for the deAPI SDK. They import the SDK from `../src/index.js`, so they
 run against the source in this repository without a build. In your own project, import from
 `@deapi/sdk` instead.
 
@@ -57,7 +57,7 @@ API's CORS policy.
 
 ## Webhook server
 
-`webhook_server.ts` listens on `http://localhost:8080/webhooks/deapi`. DeAPI only delivers to a
+`webhook_server.ts` listens on `http://localhost:8080/webhooks/deapi`. deAPI only delivers to a
 public `https` URL, so expose the port through a tunnel or reverse proxy while developing, then
 submit jobs with:
 

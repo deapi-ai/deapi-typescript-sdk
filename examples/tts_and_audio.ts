@@ -16,7 +16,7 @@ const client = new DeapiClient({ apiKey: process.env.DEAPI_API_KEY });
 console.log('Generating speech...');
 const speech = await (
   await client.audio.synthesize({
-    text: 'Hello! Welcome to DeAPI, the distributed AI inference platform.',
+    text: 'Hello! Welcome to deAPI, the distributed AI inference platform.',
     model: 'Kokoro',
     voice: 'af_sky',
     lang: 'en-us',
@@ -55,7 +55,7 @@ let price = await client.audio.synthesizePrice({
   format: 'mp3',
   speed: 1.0,
   sample_rate: 24000,
-  text: 'Hello! Welcome to DeAPI.',
+  text: 'Hello! Welcome to deAPI.',
 });
 console.log(`\nTTS price: $${price.price}`);
 

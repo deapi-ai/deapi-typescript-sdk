@@ -1,5 +1,5 @@
 /**
- * Webhook signature verification for DeAPI webhook events.
+ * Webhook signature verification for deAPI webhook events.
  *
  * `verifySignatureAsync()` / `constructEventAsync()` use WebCrypto and run everywhere (Node.js,
  * Deno, Bun, edge workers, browsers). The synchronous `verifySignature()` / `constructEvent()`

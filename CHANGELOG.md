@@ -6,7 +6,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [0.1.0] - Unreleased
 
-Initial release: a TypeScript / Node.js port of the official DeAPI Python SDK, at feature parity
+Initial release: a TypeScript / Node.js port of the official deAPI Python SDK, at feature parity
 with Python SDK 0.6.1 (deAPI API v2).
 
 ### Added

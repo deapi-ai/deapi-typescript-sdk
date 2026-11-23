@@ -1,4 +1,4 @@
-# DeAPI TypeScript SDK: API Reference
+# deAPI TypeScript SDK: API Reference
 
 Reference for the classes, methods and types exported by the `@deapi/sdk` package. The SDK targets
 deAPI API **v2**. The HTTP API itself is documented at <https://docs.deapi.ai>.

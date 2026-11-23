@@ -29,7 +29,7 @@ const FORBIDDEN_FILES =
   /(^|\/)(\.env(?!(?:\.[\w-]+)?\.example$)(\..*)?|\.envrc|\.npmrc|\.netrc|id_(rsa|dsa|ecdsa|ed25519)[^/]*|[^/]*\.(pem|key|p12|pfx|keystore)|credentials[^/]*\.json|\.claude\/settings\.local\.json)$/i;
 
 const RULES = [
-  // DeAPI keys (placeholders such as sk-dp-<id>-<secret> are allowed)
+  // deAPI keys (placeholders such as sk-dp-<id>-<secret> are allowed)
   { name: 'deapi-api-key', re: /sk-dp-(?!<id>-<secret>)\d+-(?!\.\.\.)[A-Za-z0-9_\-]{12,}/ },
   { name: 'legacy-deapi-key', re: /\b\d{1,10}(?:\||%7C)[A-Za-z0-9]{30,}/i },
   { name: 'bearer-token', re: /\bBearer\s+(?!\$\{|<|\*\*\*)[A-Za-z0-9._~+/=\-|]{16,}/i },

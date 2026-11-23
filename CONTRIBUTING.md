@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping improve the DeAPI TypeScript SDK. Bug reports, fixes and documentation
+Thanks for helping improve the deAPI TypeScript SDK. Bug reports, fixes and documentation
 improvements are welcome; for larger changes, open an issue first so we can agree on the approach.
 
 ## Setup

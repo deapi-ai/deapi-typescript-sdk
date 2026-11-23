@@ -1,11 +1,11 @@
-# DeAPI TypeScript SDK
+# deAPI TypeScript SDK
 
 [![CI](https://github.com/deapi-ai/deapi-typescript-sdk/actions/workflows/ci.yml/badge.svg)](https://github.com/deapi-ai/deapi-typescript-sdk/actions/workflows/ci.yml)
 
-Official TypeScript / JavaScript SDK for the [DeAPI](https://deapi.ai) distributed AI inference platform.
+Official TypeScript / JavaScript SDK for the [deAPI](https://deapi.ai) distributed AI inference platform.
 One package for Node.js, Deno, Bun, edge runtimes (Cloudflare Workers, Vercel / Next.js edge) and
 browsers (bring-your-own-key apps); see [Runtimes](#runtimes).
-API details live in the [DeAPI docs](https://docs.deapi.ai).
+API details live in the [deAPI docs](https://docs.deapi.ai).
 
 Generate images, videos, audio, transcriptions, embeddings and more through a typed, promise-based
 interface. It is a port of the official Python SDK (`deapi-sdk` on GitHub) and behaves the same way,
@@ -73,7 +73,7 @@ Node.js built-in statically, so bundlers (Vite, webpack, esbuild, Next.js) need 
 
 ## API keys
 
-Create a key in your [DeAPI dashboard](https://deapi.ai). Current keys look like
+Create a key in your [deAPI dashboard](https://deapi.ai). Current keys look like
 `sk-dp-<id>-<secret>` (older `<id>|<secret>` keys keep working). Keep them out of source control:
 use an environment variable or a `.env` file (see [`.env.example`](.env.example)).
 
@@ -296,7 +296,7 @@ the API never accepts more than 9 images, 1 video or 3 audios.
 ```ts
 // Text-to-speech
 await client.audio.synthesize({
-  text: 'Hello, welcome to DeAPI!',
+  text: 'Hello, welcome to deAPI!',
   model: 'Kokoro',
   voice: 'af_sky',
   lang: 'en-us',

@@ -1,4 +1,4 @@
-/** DeAPI TypeScript SDK — official client for the DeAPI distributed AI inference platform. */
+/** deAPI TypeScript SDK — official client for the deAPI distributed AI inference platform. */
 
 // Client and configuration
 export { DeapiClient } from './client.js';
