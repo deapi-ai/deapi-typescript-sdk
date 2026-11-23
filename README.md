@@ -861,6 +861,35 @@ const loggingFetch: FetchLike = async (input, init) => {
 };
 ```
 
+### Derived clients: `withOptions()`
+
+`client.withOptions(overrides)` returns a new client with the overrides merged over this client's
+options (options left out, or passed as `undefined`, are inherited, including the resolved `apiKey`
+and `baseUrl`). The parent is not changed. While `apiKey` and `baseUrl` stay the same, the new
+client **shares the parent's caches**: the model-card catalogue (`GET /models` is not fetched again)
+and the realtime settings discovery (`GET /websocket`). With another key or base URL it starts with
+empty caches. Realtime sessions are per client: `child.close()` closes only the child's. Not in the
+Python SDK.
+
+A cheap derived client per request is the portable way to scope a per-request `fetch`, for example
+to record the HTTP traffic of one operation; it also works in browsers, where `AsyncLocalStorage`
+does not exist:
+
+```ts
+const client = new DeapiClient({ apiKey });
+
+async function generateRecorded(params: ImageGenerateParams) {
+  const calls: string[] = [];
+  const recording: FetchLike = async (input, init) => {
+    const res = await fetch(input, init);
+    calls.push(`${init?.method ?? 'GET'} ${String(input)} ${res.status}`); // never log request headers
+    return res;
+  };
+  const job = await client.withOptions({ fetch: recording }).images.generate(params);
+  return { job, calls }; // no GET /models in `calls` once the parent has loaded the catalogue
+}
+```
+
 ### Endpoints the SDK does not wrap yet
 
 `client.http` is the client's HTTP layer: same auth, error mapping and retry policy as every

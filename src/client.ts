@@ -7,9 +7,10 @@ import {
   type DownloadResult,
   type DownloadStreamOptions,
 } from './download.js';
+import { cardCache } from './cards.js';
 import { Jobs } from './polling.js';
 import { Realtime, type RealtimeOptions } from './realtime/index.js';
-import { parseWebSocketConfig } from './realtime/discovery.js';
+import { discoveryCache, parseWebSocketConfig } from './realtime/discovery.js';
 import { AccountResource } from './resources/account.js';
 import { Audio } from './resources/audio.js';
 import { Embeddings } from './resources/embeddings.js';
@@ -57,9 +58,14 @@ export class DeapiClient {
   readonly keys: KeysResource;
 
   private readonly realtimeSessions = new Set<Realtime>();
+  /** The options this client was created with, minus `apiKey` (for {@link withOptions}). */
+  private declare readonly options: Omit<ClientOptions, 'apiKey'>;
 
   constructor(options: ClientOptions = {}) {
     this.config = resolveConfig(options);
+    const { apiKey: _apiKey, ...rest } = options;
+    // Non-enumerable, so logging or serialising the client does not dump the options.
+    Object.defineProperty(this, 'options', { value: Object.freeze(rest), enumerable: false });
     this.http = new HttpClient(this.config, {
       fetch: options.fetch,
       logger: options.logger,
@@ -76,6 +82,35 @@ export class DeapiClient {
     this.jobs = new Jobs(this.http);
     this.account = new AccountResource(this.http);
     this.keys = new KeysResource(this.http);
+  }
+
+  /**
+   * A new client with these options merged over this client's (not in the Python SDK).
+   *
+   * Options you leave out (or pass as `undefined`) are inherited; the resolved `apiKey` and
+   * `baseUrl` are inherited as values, so an environment change does not affect the copy. When
+   * `apiKey` and `baseUrl` stay the same, the new client **shares** this client's caches: the
+   * model-card catalogue (no repeated `GET /models`) and the realtime settings discovery
+   * (`GET /websocket`). With another key or base URL it starts with empty caches. Realtime sessions
+   * are not shared: each client closes only its own. This client is not changed.
+   *
+   * @example
+   * // Record the HTTP traffic of one request without refetching the model catalogue each time
+   * // (works in browsers, where AsyncLocalStorage does not exist).
+   * const recorder = new Recorder();
+   * const job = await client.withOptions({ fetch: recorder.fetch }).images.generate(params);
+   */
+  withOptions(overrides: ClientOptions = {}): DeapiClient {
+    const merged: ClientOptions = { ...this.options, apiKey: this.config.apiKey, baseUrl: this.config.baseUrl };
+    for (const [key, value] of Object.entries(overrides) as Array<[keyof ClientOptions, unknown]>) {
+      if (value !== undefined) (merged as Record<string, unknown>)[key] = value;
+    }
+    const child = new DeapiClient(merged);
+    if (child.config.apiKey === this.config.apiKey && child.config.baseUrl === this.config.baseUrl) {
+      child.http.cardCache = cardCache(this.http);
+      child.http.websocketDiscovery = discoveryCache(this.http);
+    }
+    return child;
   }
 
   /** Current account balance (ADMIN key only). */

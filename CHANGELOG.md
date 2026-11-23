@@ -51,6 +51,11 @@ with Python SDK 0.6.1 (deAPI API v2).
 - File inputs as `Blob`/`File`, `Uint8Array`/`Buffer`, `ArrayBuffer`, `{ data, filename }` or
   `fileFromPath()`. A bare string is never read as a path.
 - `client.http` for calling endpoints the SDK does not wrap yet.
+- `client.withOptions(overrides)` (not in the Python SDK): a new client with merged options that
+  shares the parent's model-card catalogue cache and realtime discovery cache while `apiKey` and
+  `baseUrl` are unchanged, e.g. `client.withOptions({ fetch: recorder })` to record one request's
+  traffic without refetching `GET /models` (works in browsers, without `AsyncLocalStorage`). The
+  parent is not changed; realtime sessions stay per client.
 - Result downloads through the client (not in the Python SDK): `client.download(url)` (bytes,
   `contentType`, `size`), `client.downloadText(url)` and `client.downloadStream(url)` (the storage
   `Response` with its body unread, for streaming large files; `Range`, `If-Range`, `If-None-Match`
