@@ -27,8 +27,12 @@ step below and read the diff before tagging.
 
 1. **npm organisation.** The `@deapi` scope must belong to an npm organisation the release
    maintainers are members of (`npm org ls deapi`). Enable two-factor authentication for publishing.
-2. **GitHub environment.** In the repository settings create an environment named `npm` (the
-   publish job runs in it). Add required reviewers if a release should need a second approval.
+2. **GitHub environment.** In the repository settings (*Environments*) create an environment named
+   `npm`; the publish job runs in it, and it is the only place a publishing secret may live.
+   - *Deployment branches and tags*: choose "Selected branches and tags" and add a **tag** rule
+     `v*`, so only a release tag can deploy to it (a workflow run on any branch is refused).
+   - *Required reviewers* (optional): add maintainers if a release should need a second approval.
+   - Do not enable "Allow administrators to bypass configured protection rules" unless needed.
 3. **npm trusted publishing (OIDC, preferred).** On npmjs.com open the package settings of
    `@deapi/sdk`, section *Trusted publishing*, and add a GitHub Actions publisher:
    - Organization or user: `deapi-ai`
@@ -43,10 +47,11 @@ step below and read the diff before tagging.
    package that already exists. For the first release either publish `0.1.0` once by hand from a
    clean checkout of the release tag (`npm ci && npm publish --access public`; `prepublishOnly`
    runs the full gate), or create a short-lived granular access token (read and write, limited to
-   `@deapi/sdk`) and store it as the repository secret `NPM_TOKEN` in the `npm` environment. The
-   workflow passes it as `NODE_AUTH_TOKEN`; npm uses OIDC first when a trusted publisher is
-   configured and the token otherwise. After the first release, configure step 3, delete the
-   `NPM_TOKEN` secret and revoke the token.
+   `@deapi/sdk`) and store it as an **environment secret** `NPM_TOKEN` of the `npm` environment
+   (*Environments -> npm -> Environment secrets*), never as a repository or organisation secret, so
+   only the tag-restricted publish job can read it. The workflow passes it as `NODE_AUTH_TOKEN`;
+   npm uses OIDC first when a trusted publisher is configured and the token otherwise. After the
+   first release, configure step 3, delete the `NPM_TOKEN` secret and revoke the token.
 
 ## Release checklist
 
@@ -104,8 +109,11 @@ contain breaking changes.
    else under `latest`.
 9. **Watch the Release workflow.** The `verify` job checks that the tag matches `package.json`, that
    the CHANGELOG entry is dated and that the version is not on npm yet, runs the gate above and packs
-   the tarball; the `publish` job publishes exactly that tarball with
-   `npm publish --provenance --access public`.
+   the tarball (installing from the registry as locked, without a dependency cache); the `publish`
+   job publishes exactly that tarball with `npm publish --provenance --access public`, using the npm
+   bundled with Node.js 24 (it checks the version is at least 11.5.1 and installs nothing).
+   Every action in the workflows is pinned to a commit SHA (`# vX.Y.Z` comments); Dependabot
+   proposes updates weekly.
 10. **Verify on npm:**
 
     ```bash
