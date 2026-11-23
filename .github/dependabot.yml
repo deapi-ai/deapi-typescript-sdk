@@ -1,0 +1,23 @@
+version: 2
+updates:
+  # Actions used by the CI and release workflows.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  # Dev dependencies in package.json (the package itself has no runtime dependencies).
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    versioning-strategy: increase-if-necessary
+    groups:
+      npm-dev-dependencies:
+        dependency-type: development
+        update-types: [minor, patch]
+      npm-major:
+        update-types: [major]

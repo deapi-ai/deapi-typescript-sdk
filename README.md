@@ -1091,8 +1091,9 @@ npm run leak-check:all      # scan for keys, local paths and other things that m
 ```
 
 `npm run test:integration` runs free, read-only smoke tests against the production API (no jobs are submitted) and needs `DEAPI_API_KEY`
-(see [`.env.example`](.env.example)). See [CONTRIBUTING.md](CONTRIBUTING.md) and
-[SECURITY.md](SECURITY.md).
+(see [`.env.example`](.env.example)). See [CONTRIBUTING.md](CONTRIBUTING.md),
+[SECURITY.md](SECURITY.md) and, for maintainers, [RELEASING.md](RELEASING.md) (releases are
+published to npm by GitHub Actions from a GitHub Release).
 
 ## License
 

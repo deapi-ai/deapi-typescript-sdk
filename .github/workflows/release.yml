@@ -1,0 +1,121 @@
+name: Release
+
+# Publishing a GitHub Release (tag vX.Y.Z) runs the full release gate, packs the package once and
+# publishes that tarball to npm as @deapi/sdk with provenance. Authentication uses npm trusted
+# publishing (OIDC): no npm token is stored in the repository. See RELEASING.md for the one-time
+# npm-side setup and the NPM_TOKEN fallback.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: release gate + pack
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      dist-tag: ${{ steps.version.outputs.dist-tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Check the tag, package.json and CHANGELOG agree
+        id: version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          name=$(node -p "require('./package.json').name")
+          version=$(node -p "require('./package.json').version")
+          if [ "$name" != "@deapi/sdk" ]; then
+            echo "package.json name is $name, expected @deapi/sdk" >&2
+            exit 1
+          fi
+          if [ "$TAG" != "v$version" ]; then
+            echo "Release tag $TAG does not match package.json version v$version" >&2
+            exit 1
+          fi
+          if ! grep -Eq "^## \[$version\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$" CHANGELOG.md; then
+            echo "CHANGELOG.md has no dated entry '## [$version] - YYYY-MM-DD'" >&2
+            exit 1
+          fi
+          if npm view "$name@$version" version >/dev/null 2>&1; then
+            echo "$name@$version is already on npm" >&2
+            exit 1
+          fi
+          # Pre-releases (1.2.0-beta.1) go to the "next" dist-tag, never to "latest".
+          case "$version" in
+            *-*) dist_tag=next ;;
+            *) dist_tag=latest ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "dist-tag=$dist_tag" >> "$GITHUB_OUTPUT"
+      - name: Install
+        run: npm ci
+      - name: Leak check (repository)
+        run: npm run leak-check:all
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit tests
+        run: npm test
+      - name: Build
+        run: npm run build
+      - name: Check runtime (bundles for browser + worker, no Node.js built-ins)
+        run: npm run check:runtime
+      - name: Check package (publint + are-the-types-wrong)
+        run: npm run check:package
+      - name: Leak check (packed files incl. source maps)
+        run: npm run leak-check:pack
+      - name: Pack
+        run: |
+          npm pack --dry-run
+          mkdir -p release
+          npm pack --pack-destination release
+          ls -l release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: release/*.tgz
+          if-no-files-found: error
+
+  publish:
+    name: publish to npm
+    needs: verify
+    runs-on: ubuntu-24.04
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/@deapi/sdk
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing (OIDC) and provenance
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: release
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: npm with trusted publishing support (>= 11.5.1)
+        run: |
+          npm install --global npm@^11.5.1
+          npm --version
+      - name: Publish
+        env:
+          # Empty unless the NPM_TOKEN fallback secret is set; trusted publishing (OIDC) is used first.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          DIST_TAG: ${{ needs.verify.outputs.dist-tag }}
+        run: |
+          # Publishing the tarball packed (and checked) by the verify job; lifecycle scripts do not run.
+          npm publish release/*.tgz --provenance --access public --tag "$DIST_TAG"
