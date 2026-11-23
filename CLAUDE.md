@@ -1,7 +1,8 @@
 # deapi-sdk-ts
 
-Public TypeScript / Node.js SDK for the DeAPI API (v2), published to npm as `@deapi/sdk` (GitHub repo: `deapi-ai/deapi-typescript-sdk`).
-It is a port of the official Python SDK; behaviour should match it unless a JS idiom says otherwise.
+Public TypeScript SDK for the deAPI API (v2), published to npm as `@deapi/sdk` (GitHub repo: `deapi-ai/deapi-typescript-sdk`).
+It is a port of the official Python SDK (parity: Python 0.6.1); behaviour should match it unless a JS idiom says otherwise.
+Universal package: Node 20.16+, Deno, Bun, edge runtimes and browsers (browser use needs `dangerouslyAllowBrowser: true`).
 
 ## PUBLIC REPOSITORY — leak check before EVERY commit
 
@@ -21,7 +22,7 @@ Never `git push` or `npm publish` unless the user explicitly asks.
 ## Conventions
 
 - Zero runtime dependencies. Uses global `fetch`, `FormData`, `Blob`, `WebSocket` (injectable).
-- Node >= 20 (Node 18 is end-of-life). Dual ESM + CJS build via tsup; tests via vitest; `npm run typecheck` must pass.
+- Node >= 20.16. No Node built-in imports in the build (`npm run check:runtime`). Dual ESM + CJS build via tsup; tests via vitest; `npm run typecheck` must pass.
 - Request parameters keep the API wire names (snake_case: `negative_prompt`, `webhook_url`), like
   the API docs. Client options, method names and helper options are camelCase
   (`apiKey`, `generatePrice`, `job.wait({ pollInterval })`).
@@ -31,3 +32,10 @@ Never `git push` or `npm publish` unless the user explicitly asks.
   Use `fileFromPath()`, `Blob`/`File`, `Uint8Array`, `ArrayBuffer` or `{ data, filename, contentType }`.
 - Unit tests never hit the network: inject `fetch` via the client option.
   Integration tests live in `test/integration/` and run only with `npm run test:integration`.
+
+## Releases
+
+Published to npm by `.github/workflows/release.yml` when a GitHub Release `vX.Y.Z` is published
+(npm trusted publishing with provenance). Follow RELEASING.md: bump `package.json` and `src/version.ts`
+together and date the CHANGELOG entry. Prerequisite: `GET /api/v2/websocket` must be live on production
+(`client.realtime()` without explicit settings depends on it; the SDK has no built-in WebSocket defaults).
