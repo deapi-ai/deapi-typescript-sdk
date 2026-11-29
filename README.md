@@ -1185,6 +1185,7 @@ memory only, lists models, quotes a price and generates an image with real-time 
 | `client.realtime(client_id=None, ws_url=..., app_key=...)` | `client.realtime(clientId?, { wsUrl, appKey, authUrl, ... })` or `client.realtime({ ... })` |
 | `client.websocket_config()`; `cfg.connection.url` is a property | `await client.websocketConfig()`; `cfg.connection.url` is a field computed by the SDK |
 | `pip install "deapi-sdk[ws]"` | global `WebSocket` (Node.js 22+) or `ws` |
+| Python SDK 0.6.1 has no `chat`, `web`, `transcribe_sync`, `job_price` or `ModelRetiredError` | `client.chat`, `client.web`, `transcribeSync()`, `jobPrice()` and `ModelRetiredError` are in the TypeScript SDK |
 
 ## Examples
 
