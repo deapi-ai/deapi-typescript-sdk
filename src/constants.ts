@@ -33,6 +33,9 @@ export const ENDPOINTS = {
   // Transcription (one endpoint for audio and video, URL or file)
   transcribe: 'audio/transcriptions',
   transcribe_price: 'audio/transcriptions/price',
+  // Synchronous transcription (short audio file, transcript in the response; limited availability)
+  transcribe_sync: 'audio/transcriptions/sync',
+  transcribe_sync_price: 'audio/transcriptions/sync/price',
   // Embeddings
   txt2embedding: 'embeddings',
   txt2embedding_price: 'embeddings/price',

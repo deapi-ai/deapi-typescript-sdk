@@ -75,8 +75,14 @@ export type {
 } from './resources/video.js';
 export { Audio } from './resources/audio.js';
 export type { SynthesizeParams, SynthesizePriceParams, ComposeParams, ComposePriceParams } from './resources/audio.js';
-export { Transcription } from './resources/transcription.js';
-export type { TranscriptionParams, TranscriptionPriceParams, GetTranscriptOptions } from './resources/transcription.js';
+export { Transcription, SYNC_TRANSCRIPTION_MODEL } from './resources/transcription.js';
+export type {
+  TranscriptionParams,
+  TranscriptionPriceParams,
+  GetTranscriptOptions,
+  TranscribeSyncParams,
+  TranscribeSyncPriceParams,
+} from './resources/transcription.js';
 export { Embeddings } from './resources/embeddings.js';
 export type { EmbeddingParams, EmbeddingPriceParams } from './resources/embeddings.js';
 export { OCR } from './resources/ocr.js';
@@ -140,7 +146,13 @@ export type {
   VideoDescription,
 } from './types/video.js';
 export type { Text2AudioParams, Text2MusicParams, TtsMode } from './types/audio.js';
-export type { TranscribeParams, TimestampLevel } from './types/transcription.js';
+export { parseSyncTranscription } from './types/transcription.js';
+export type {
+  TranscribeParams,
+  TimestampLevel,
+  SyncTimestampLevel,
+  SyncTranscription,
+} from './types/transcription.js';
 export { parseAccount, parseAutoTopUp, parsePayment, parsePaymentsPage, parseUsageReport } from './types/account.js';
 export type {
   Account,
@@ -174,4 +186,5 @@ export {
   RealtimeError,
   ServerError,
   ValidationError,
+  isSyncTranscriptionUnavailable,
 } from './errors.js';

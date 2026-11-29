@@ -41,7 +41,7 @@ with JavaScript idioms where they differ (see [Differences from the Python SDK](
 - **Video generation**: text-to-video, image-to-video (keyframes or reference images/videos/audio), audio-to-video, upscale
 - **Video description**: timestamped events and scenes of a video
 - **Audio**: text-to-speech (with voice cloning), text-to-music (with a style reference)
-- **Transcription**: URLs and file uploads, plain-text or structured JSON transcripts
+- **Transcription**: URLs and file uploads, plain-text or structured JSON transcripts; synchronous transcription of short clips
 - **Embeddings, OCR, prompt enhancement**
 - **Account and keys**: balance, usage, payments, API-key management (ADMIN keys)
 - **Job polling**: `await job.wait()` with exponential backoff, resumable after a timeout
@@ -345,6 +345,43 @@ for (const seg of transcript.segments) {
 timestamps inline. `client.transcription.getTranscript(result)` (or
 `parseTranscript(raw)`) handles both and returns a `Transcript` whose `format` is `"json"` or
 `"text"` (`segments` is empty for text). Result URLs are downloaded without your API key.
+
+#### Synchronous transcription (short audio)
+
+For clips up to 60 seconds (and 16 MiB) that you need as text right away, such as voice notes or
+spoken commands, `transcribeSync()` returns the transcript in the HTTP response: no job, no polling,
+no webhook. Use `create()` for longer audio and for URLs.
+
+```ts
+import { isSyncTranscriptionUnavailable } from '@deapi/sdk';
+
+try {
+  const result = await client.transcription.transcribeSync({
+    source_file: await fileFromPath('voice-note.webm'), // or a Blob from MediaRecorder
+    ts_level: 'word', // 'segment' (default) or 'word'; implies include_ts
+    // model defaults to SYNC_TRANSCRIPTION_MODEL ('FluidSpeechPro')
+  });
+  console.log(result.language, result.transcription); // language is detected, no lang parameter
+  console.log(result.duration, result.price);          // seconds of audio, USD charged
+  for (const seg of result.segments ?? []) {           // null without timestamps
+    console.log(seg.start, seg.end, seg.text, seg.words?.map((w) => w.word));
+  }
+} catch (err) {
+  if (isSyncTranscriptionUnavailable(err)) {
+    // fall back to client.transcription.create(...)
+  } else {
+    throw err;
+  }
+}
+
+const quote = await client.transcription.transcribeSyncPrice({ duration_seconds: 30 }); // or source_file
+```
+
+Accepted formats: AAC, MP3, MP4/M4A, OGG, WAV, WebM and FLAC, including browser voice notes
+(WebM/MP4). A clip over 60 seconds or an unreadable file is a `ValidationError` with
+`errors.source_file`. Synchronous transcription is in limited availability; accounts without
+access get a 404 or a 422 on `model`. `isSyncTranscriptionUnavailable(err)` recognises both, and
+the error stays a `NotFoundError` / `ValidationError`.
 
 ### Embeddings and OCR
 
@@ -1063,6 +1100,7 @@ The [`examples/`](examples/) directory contains runnable scripts (see
 | [`basic_image.ts`](examples/basic_image.ts) | Image generation, transformation, upscale, background removal |
 | [`async_batch.ts`](examples/async_batch.ts) | Concurrent job submission with `Promise.all` |
 | [`transcription.ts`](examples/transcription.ts) | Transcription from a URL or a file, structured transcripts, price quotes |
+| [`transcription_sync.ts`](examples/transcription_sync.ts) | Synchronous transcription of a short audio file, with a fallback to the async endpoint |
 | [`tts_and_audio.ts`](examples/tts_and_audio.ts) | Text-to-speech and music generation |
 | [`video_generation.ts`](examples/video_generation.ts) | Text-to-video, image-to-video, audio-to-video, upscale |
 | [`realtime_status.ts`](examples/realtime_status.ts) | Live job progress over WebSocket |

@@ -5,7 +5,13 @@ import { dropNone, formBool, webhookFields } from '../payload.js';
 import { jobFromResponse, type Job } from '../polling.js';
 import { parseTranscript, type Transcript } from '../transcript.js';
 import { parsePriceResult, type JobResult, type PriceResult } from '../types/common.js';
-import type { TimestampLevel, TranscribeParams } from '../types/transcription.js';
+import {
+  parseSyncTranscription,
+  type SyncTimestampLevel,
+  type SyncTranscription,
+  type TimestampLevel,
+  type TranscribeParams,
+} from '../types/transcription.js';
 import { isPlainObject, unwrapData } from '../utils.js';
 
 /**
@@ -30,6 +36,34 @@ export interface TranscriptionPriceParams {
   source_url?: string | undefined;
   source_file?: FileInput | undefined;
   /** Media length in seconds (wire format), to quote without a source. */
+  duration_seconds?: number | undefined;
+}
+
+/** Default (and currently the only) model of synchronous transcription. */
+export const SYNC_TRANSCRIPTION_MODEL = 'FluidSpeechPro';
+
+/** Parameters of {@link Transcription.transcribeSync}. */
+export interface TranscribeSyncParams {
+  /**
+   * Audio file to upload: up to 60 seconds and 16 MiB. AAC, MP3, MP4/M4A, OGG, WAV, WebM and FLAC
+   * are accepted (also WebM/MP4 video containers, e.g. browser voice notes). URLs are not accepted:
+   * use {@link Transcription.create} for those and for longer audio.
+   */
+  source_file: FileInput;
+  /** Defaults to {@link SYNC_TRANSCRIPTION_MODEL}. */
+  model?: string | undefined;
+  /** Return timestamped `segments`. Implied when `ts_level` is set. */
+  include_ts?: boolean | undefined;
+  /** `segment` (default) or `word` (segments then carry `words`). */
+  ts_level?: SyncTimestampLevel | (string & {}) | undefined;
+}
+
+/** Parameters of {@link Transcription.transcribeSyncPrice}: `source_file` or `duration_seconds`, not both. */
+export interface TranscribeSyncPriceParams {
+  /** Defaults to {@link SYNC_TRANSCRIPTION_MODEL}. */
+  model?: string | undefined;
+  source_file?: FileInput | undefined;
+  /** Audio length in seconds (wire format), to quote without uploading the file. */
   duration_seconds?: number | undefined;
 }
 
@@ -98,6 +132,37 @@ function buildCreate(params: TranscriptionParams): PostOptions {
   return { json: { source_url: params.source_url, ...fields } };
 }
 
+function buildSync(params: TranscribeSyncParams): PostOptions {
+  if (isSet((params as { source_url?: unknown }).source_url)) {
+    throw new Error("Synchronous transcription takes 'source_file' only; use create() for 'source_url'.");
+  }
+  if (!isSet(params.source_file)) throw new Error("'source_file' is required.");
+  let includeTs = params.include_ts;
+  if (!isSet(includeTs) && params.ts_level) includeTs = true;
+  const fields = dropNone({
+    model: params.model ?? SYNC_TRANSCRIPTION_MODEL,
+    include_ts: includeTs,
+    ts_level: params.ts_level,
+  });
+  return { data: form(fields), files: [['source_file', normalizeFile(params.source_file, 'source_file')]] };
+}
+
+/** The sync price endpoint takes multipart only, so the body is multipart even without a file. */
+function buildSyncPrice(params: TranscribeSyncPriceParams): PostOptions {
+  const hasFile = isSet(params.source_file);
+  const hasDuration = isSet(params.duration_seconds);
+  if (hasFile && hasDuration) throw new Error("Provide either 'source_file' or 'duration_seconds', not both.");
+  if (!hasFile && !hasDuration) throw new Error("Either 'source_file' or 'duration_seconds' is required.");
+  const fields = dropNone({
+    model: params.model ?? SYNC_TRANSCRIPTION_MODEL,
+    duration_seconds: params.duration_seconds,
+  });
+  return {
+    data: form(fields),
+    files: hasFile ? [['source_file', normalizeFile(params.source_file as FileInput, 'source_file')]] : [],
+  };
+}
+
 function buildPrice(params: TranscriptionPriceParams): PostOptions {
   const fields: Fields = {
     ...transcriptionFields(params),
@@ -147,7 +212,8 @@ function formatHint(outputFormat: string | null | undefined, altFormat: string |
 }
 
 /**
- * Transcription resource: one endpoint for audio and video, URL or file.
+ * Transcription resource: one endpoint for audio and video, URL or file, plus synchronous
+ * transcription of short audio files ({@link Transcription.transcribeSync}).
  *
  * The result of a finished job is either a JSON document or plain text, depending on the model;
  * {@link Transcription.getTranscript} returns both as a {@link Transcript}.
@@ -187,6 +253,43 @@ export class Transcription {
   async createPrice(params: TranscriptionPriceParams, options: RequestCallOptions = {}): Promise<PriceResult> {
     const body = buildPrice(params);
     const resp = await this.http.post(this.http.resolveEndpoint('transcribe_price'), { ...body, ...options });
+    return parsePriceResult(unwrapData(resp));
+  }
+
+  /**
+   * Transcribe a short audio file synchronously: the transcript comes back in this HTTP response
+   * (no job, no polling, no webhook). Use it for clips up to 60 seconds when you need the text right
+   * away (voice notes, commands); use {@link Transcription.create} for longer audio or URLs.
+   *
+   * Synchronous transcription is in limited availability; accounts without access get a 404 or a
+   * 422 on `model` (recognise them with `isSyncTranscriptionUnavailable(err)`). The model detects the
+   * language itself (there is no `lang` parameter) and returns it as `language`.
+   *
+   * - `model`: defaults to {@link SYNC_TRANSCRIPTION_MODEL}.
+   * - `include_ts`: return timestamped `segments`. Implied when `ts_level` is set.
+   * - `ts_level`: `segment` (default) or `word`.
+   *
+   * Errors: `ValidationError` (422) with `errors.source_file` for a clip over 60 s or a bad file,
+   * `InsufficientBalanceError` when the account is out of credit, `RateLimitError` (429; shares the
+   * transcription rate limit, retried like any 429). The request is not retried after it reached
+   * the server, so a 5xx or a timeout is never resubmitted (and never charged twice).
+   */
+  async transcribeSync(params: TranscribeSyncParams, options: RequestCallOptions = {}): Promise<SyncTranscription> {
+    const body = buildSync(params);
+    const resp = await this.http.post(this.http.resolveEndpoint('transcribe_sync'), { ...body, ...options });
+    return parseSyncTranscription(unwrapData(resp));
+  }
+
+  /**
+   * Calculate the price of a synchronous transcription (free; billed per second of audio). Pass
+   * either the `source_file` you will transcribe or its `duration_seconds`, not both.
+   */
+  async transcribeSyncPrice(
+    params: TranscribeSyncPriceParams,
+    options: RequestCallOptions = {},
+  ): Promise<PriceResult> {
+    const body = buildSyncPrice(params);
+    const resp = await this.http.post(this.http.resolveEndpoint('transcribe_sync_price'), { ...body, ...options });
     return parsePriceResult(unwrapData(resp));
   }
 
