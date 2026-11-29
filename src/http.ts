@@ -9,6 +9,7 @@ import {
   InsufficientPermissionsError,
   IpNotAllowedError,
   KeyLimitExceededError,
+  ModelRetiredError,
   NetworkError,
   NotFoundError,
   PayloadTooLargeError,
@@ -561,6 +562,14 @@ export class HttpClient {
       throw new PermissionDeniedError(msg, base);
     }
     if (status === 404) throw new NotFoundError(msg, base);
+    if (status === 410 && (code === 'model_retired' || 'retired_at' in body)) {
+      throw new ModelRetiredError(msg, {
+        ...base,
+        code: code ?? 'model_retired',
+        retiredAt: typeof body.retired_at === 'string' ? body.retired_at : undefined,
+        replacement: typeof body.replacement === 'string' && body.replacement ? body.replacement : null,
+      });
+    }
     if (status === 413) throw new PayloadTooLargeError(msg, base);
     if (status === 422) {
       const errors = body.errors;

@@ -971,6 +971,7 @@ DeapiError                              // .message  .statusCode  .body  .code  
 │   ├── InsufficientPermissionsError    // 403  insufficient_permissions
 │   └── AccountSuspendedError           // 403  without a code
 ├── NotFoundError                       // 404
+├── ModelRetiredError                   // 410  model_retired; .retiredAt  .replacement (nothing charged)
 ├── PayloadTooLargeError                // 413
 ├── ValidationError                     // 422  .errors
 │   ├── InsufficientBalanceError        // 422  insufficient_balance - the ACCOUNT is out of credit
@@ -1005,6 +1006,11 @@ class KeyLimitExceededError extends PaymentRequiredError {
   readonly resetsAt: string | undefined;       // ISO datetime
 }
 
+class ModelRetiredError extends DeapiError {
+  readonly retiredAt: string | undefined;      // "YYYY-MM-DD"
+  readonly replacement: string | null;         // active model to use instead, or null
+}
+
 class RateLimitError extends DeapiError {
   readonly retryAfter: number;                 // seconds (Retry-After header), 0 when absent
   readonly limitType: string;                  // X-RateLimit-Type, e.g. "minute" or "daily"
@@ -1027,6 +1033,9 @@ class RealtimeError extends DeapiError {
 `clientId` that does not belong to this API key) or the server refusing the connection. HTTP
 authentication failures during the channel authorization surface as the usual
 `AuthenticationError` / `PermissionDeniedError`.
+
+`ModelRetiredError` (410, code `model_retired`): the request named a retired model; nothing was
+created or charged, and the message is the server's. Any other 410 is a plain `DeapiError`.
 
 `KeyLimitExceededError` (402) is the **key's** spend limit; `InsufficientBalanceError` (422) means
 the **account** has no credit. They need different fixes (raise the key's limit vs. top up).

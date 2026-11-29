@@ -816,6 +816,7 @@ DeapiError
 │   ├── InsufficientPermissionsError 403  insufficient_permissions (API key on an ADMIN endpoint)
 │   └── AccountSuspendedError        403  no code
 ├── NotFoundError                    404
+├── ModelRetiredError                410  model_retired (retiredAt, replacement); nothing charged
 ├── PayloadTooLargeError             413
 ├── ValidationError                  422  .errors = { field: ['message', ...] }
 │   ├── InsufficientBalanceError     422  insufficient_balance: the ACCOUNT is out of credit
@@ -836,6 +837,7 @@ import {
   IpNotAllowedError,
   JobTimeoutError,
   KeyLimitExceededError,
+  ModelRetiredError,
   RateLimitError,
   ValidationError,
 } from '@deapi/sdk';
@@ -852,6 +854,8 @@ try {
     console.log("Your IP is not on the key's allowlist");
   } else if (err instanceof InsufficientPermissionsError) {
     console.log('Use an ADMIN key for this endpoint');
+  } else if (err instanceof ModelRetiredError) {
+    console.log(`${err.message} Replacement: ${err.replacement ?? 'none'}`);
   } else if (err instanceof ValidationError) {
     console.log(err.message, err.errors);
   } else if (err instanceof RateLimitError) {
@@ -865,6 +869,10 @@ try {
   }
 }
 ```
+
+A retired model answers HTTP 410 with code `model_retired` before anything is created or charged:
+`ModelRetiredError` carries the server's message, `retiredAt` and `replacement` (the model to use
+instead, or `null`). Other 410 responses are a plain `DeapiError` with `statusCode` 410.
 
 Order matters: test subclasses before their parents (`InsufficientBalanceError` before
 `ValidationError`, `KeyLimitExceededError` before `PaymentRequiredError`). Catch

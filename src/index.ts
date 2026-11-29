@@ -208,6 +208,7 @@ export {
   IpNotAllowedError,
   JobTimeoutError,
   KeyLimitExceededError,
+  ModelRetiredError,
   NetworkError,
   NotFoundError,
   PayloadTooLargeError,

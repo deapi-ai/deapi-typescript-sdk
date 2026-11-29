@@ -79,6 +79,27 @@ export class InsufficientPermissionsError extends PermissionDeniedError {}
 /** 404 — Resource not found. */
 export class NotFoundError extends DeapiError {}
 
+export interface ModelRetiredErrorOptions extends DeapiErrorOptions {
+  retiredAt?: string | undefined;
+  replacement?: string | null | undefined;
+}
+
+/**
+ * 410 `model_retired`: the request named a retired model. Nothing was created and nothing was
+ * charged. `replacement` is the active model to use instead (`null` when there is none);
+ * `retiredAt` is the retirement date (`YYYY-MM-DD`). The message is the server's.
+ */
+export class ModelRetiredError extends DeapiError {
+  readonly retiredAt: string | undefined;
+  readonly replacement: string | null;
+
+  constructor(message: string, options: ModelRetiredErrorOptions = {}) {
+    super(message, { statusCode: 410, ...options });
+    this.retiredAt = options.retiredAt;
+    this.replacement = options.replacement ?? null;
+  }
+}
+
 /** 413 — Uploaded payload exceeds the size limit. */
 export class PayloadTooLargeError extends DeapiError {}
 

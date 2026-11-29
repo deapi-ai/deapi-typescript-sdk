@@ -11,6 +11,8 @@ with Python SDK 0.6.1 (deAPI API v2).
 
 ### Added
 
+- `ModelRetiredError` (HTTP 410, code `model_retired`): a request that names a retired model fails
+  with the server's message, `retiredAt` and `replacement` (the model to use instead, or `null`).
 - `client.chat`: LLM chat through deAPI's OpenAI-compatible API (`oaiBaseUrl`, default
   `https://oai.deapi.ai/v1`, env `DEAPI_OAI_BASE_URL`; same API key).
   `chat.completions.create()` returns a typed `ChatCompletion` (with `reasoning_content`,
