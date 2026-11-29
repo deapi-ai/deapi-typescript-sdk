@@ -7,7 +7,7 @@ export { HttpClient, UPLOAD_MIN_BYTES_PER_SEC, normalizeFilePart, parseRetryAfte
 export { DOWNLOAD_STREAM_HEADERS, checkDownloadUrl } from './download.js';
 export type { DownloadResult, DownloadStreamOptions } from './download.js';
 export type { RequestCallOptions, RequestOptions, RequestFiles, FilePart, FileTuple, FormValue, QueryValue } from './http.js';
-export { API_PREFIX, API_VERSION, DEFAULT_BASE_URL, ENDPOINTS } from './constants.js';
+export { API_PREFIX, API_VERSION, DEFAULT_BASE_URL, DEFAULT_OAI_BASE_URL, ENDPOINTS } from './constants.js';
 export type { Operation } from './constants.js';
 export { VERSION } from './version.js';
 
@@ -83,6 +83,37 @@ export type {
   TranscribeSyncParams,
   TranscribeSyncPriceParams,
 } from './resources/transcription.js';
+export { Chat, ChatCompletions, ChatCompletionStream, CHAT_MIN_TIMEOUT_MS, COST_HEADER } from './resources/chat.js';
+export type {
+  ReasoningEffort,
+  ChatTextPart,
+  ChatImagePart,
+  ChatContentPart,
+  ChatToolCall,
+  ChatSystemMessage,
+  ChatUserMessage,
+  ChatAssistantMessage,
+  ChatToolMessage,
+  ChatMessageParam,
+  ChatFunctionTool,
+  ChatToolChoice,
+  ChatResponseFormat,
+  ChatCompletionCreateParams,
+  ChatCompletionCreateParamsStreaming,
+  ChatCompletionCreateParamsNonStreaming,
+  ChatCompletionUsage,
+  ChatCompletionMessage,
+  ChatCompletionChoice,
+  ChatCompletion,
+  ChatCompletionChunkToolCall,
+  ChatCompletionChunkDelta,
+  ChatCompletionChunkChoice,
+  ChatCompletionChunk,
+  ChatModelPricing,
+  ChatModel,
+} from './types/chat.js';
+export { readSse } from './sse.js';
+export type { SseEvent } from './sse.js';
 export { Embeddings } from './resources/embeddings.js';
 export type { EmbeddingParams, EmbeddingPriceParams } from './resources/embeddings.js';
 export { OCR } from './resources/ocr.js';

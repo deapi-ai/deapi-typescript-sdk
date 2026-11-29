@@ -2,6 +2,8 @@
 export const API_VERSION = 'v2';
 export const API_PREFIX = '/api/v2';
 export const DEFAULT_BASE_URL = 'https://api.deapi.ai';
+/** Base URL of deAPI's OpenAI-compatible API (chat completions and the model list used by `client.chat`). */
+export const DEFAULT_OAI_BASE_URL = 'https://oai.deapi.ai/v1';
 
 /** Endpoint paths relative to {@link API_PREFIX}, keyed by a stable operation name. */
 export const ENDPOINTS = {

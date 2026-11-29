@@ -42,6 +42,7 @@ with JavaScript idioms where they differ (see [Differences from the Python SDK](
 - **Video description**: timestamped events and scenes of a video
 - **Audio**: text-to-speech (with voice cloning), text-to-music (with a style reference)
 - **Transcription**: URLs and file uploads, plain-text or structured JSON transcripts; fast transcription of short audio clips
+- **Chat (LLMs)**: OpenAI-compatible chat completions with streaming, reasoning and per-request cost
 - **Embeddings, OCR, prompt enhancement**
 - **Account and keys**: balance, usage, payments, API-key management (ADMIN keys)
 - **Job polling**: `await job.wait()` with exponential backoff, resumable after a timeout
@@ -130,6 +131,7 @@ main().catch((err) => {
 const client = new DeapiClient({
   apiKey: 'sk-dp-<id>-<secret>',      // or DEAPI_API_KEY
   baseUrl: 'https://api.deapi.ai',     // or DEAPI_BASE_URL
+  oaiBaseUrl: 'https://oai.deapi.ai/v1', // OpenAI-compatible API for client.chat; or DEAPI_OAI_BASE_URL
   timeout: 60_000,                     // per-attempt deadline in ms (default 30 000), see below
   maxRetries: 5,                       // retry attempts (default 3)
   apiVersion: 'v2',                    // only "v2" is accepted (default)
@@ -145,6 +147,7 @@ const client = new DeapiClient({
 |--------|----------------------|---------|
 | `apiKey` | `DEAPI_API_KEY` | required |
 | `baseUrl` | `DEAPI_BASE_URL` | `https://api.deapi.ai` |
+| `oaiBaseUrl` (`client.chat`) | `DEAPI_OAI_BASE_URL` | `https://oai.deapi.ai/v1` |
 | `apiVersion` | `DEAPI_API_VERSION` | `v2` (the only accepted value) |
 | `fillModelDefaults` | `DEAPI_FILL_MODEL_DEFAULTS` (`0` disables) | on |
 | `timeout` | | `30000` ms (`0` disables) |
@@ -387,6 +390,51 @@ API's (it states the current limit) plus a pointer to `create()`.
 Synchronous transcription is in limited availability; accounts without access get a 404 or a 422
 on `model`. `isSyncTranscriptionUnavailable(err)` recognises both, and the error stays a
 `NotFoundError` / `ValidationError`.
+
+### Chat (LLMs)
+
+Chat runs on deAPI's OpenAI-compatible API (`https://oai.deapi.ai/v1`, option `oaiBaseUrl`) with
+the same API key. Requests and responses have the OpenAI Chat Completions shape, plus
+`reasoning_content` / `reasoning_details` and `usage.cost` (USD charged).
+
+```ts
+const messages = [{ role: 'user' as const, content: 'Summarise this in one line: ...' }];
+
+const completion = await client.chat.completions.create({
+  model: 'qwen3.8-flash',              // see client.chat.models()
+  messages,
+  max_tokens: 200,
+  reasoning_effort: 'none',            // none | minimal | low | medium | high | xhigh | max
+});
+console.log(completion.choices[0]?.message.content);
+console.log(completion.usage?.cost);   // USD
+
+// Streaming: an async iterable of chunks; the last one carries usage (with cost)
+const stream = await client.chat.completions.create({ model: 'qwen3.8-flash', messages, stream: true });
+for await (const chunk of stream) {
+  process.stdout.write(chunk.choices[0]?.delta.content ?? '');
+}
+// or: const full = await stream.finalCompletion();
+
+// The X-DeAPI-Cost header of a non-streaming call
+const { data, cost } = await client.chat.completions.createWithResponse({ model: 'qwen3.8-flash', messages });
+
+// Chat models with USD-per-token prices (decimal strings), context length and supported parameters
+const models = await client.chat.models();
+```
+
+Tools (`tools`, `tool_choice`), `response_format` (JSON mode and JSON schema) and images in user
+messages (`{ type: 'image_url', image_url: { url } }`) work as in the OpenAI API, where the model
+supports them (`supported_parameters`, `architecture.input_modalities`). Some models return
+`reasoning_details`; send them back in the next assistant message. Errors map to the usual
+classes (`AuthenticationError`, `PaymentRequiredError`, `RateLimitError`, ...). Chat requests are
+never retried automatically, not even after a 429: a retried completion is billed again. Without a
+per-call `timeout`, chat waits at least 10 minutes (`CHAT_MIN_TIMEOUT_MS`). `max_tokens` includes
+reasoning tokens, so keep reasoning off (`reasoning_effort: 'none'`) for short answers with a small
+cap.
+
+The official `openai` package works too, with `baseURL: 'https://oai.deapi.ai/v1'` and your deAPI
+key as `apiKey`; `usage.cost` and `reasoning_content` are then untyped extra fields.
 
 ### Embeddings and OCR
 
@@ -1104,6 +1152,7 @@ The [`examples/`](examples/) directory contains runnable scripts (see
 |------|-------------|
 | [`basic_image.ts`](examples/basic_image.ts) | Image generation, transformation, upscale, background removal |
 | [`async_batch.ts`](examples/async_batch.ts) | Concurrent job submission with `Promise.all` |
+| [`chat.ts`](examples/chat.ts) | Chat models and prices, a chat completion and a streamed one with their cost |
 | [`transcription.ts`](examples/transcription.ts) | Transcription from a URL or a file, structured transcripts, price quotes |
 | [`transcription_sync.ts`](examples/transcription_sync.ts) | Fast transcription of a short audio clip, with a fallback to the regular transcription |
 | [`tts_and_audio.ts`](examples/tts_and_audio.ts) | Text-to-speech and music generation |

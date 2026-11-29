@@ -11,6 +11,16 @@ with Python SDK 0.6.1 (deAPI API v2).
 
 ### Added
 
+- `client.chat`: LLM chat through deAPI's OpenAI-compatible API (`oaiBaseUrl`, default
+  `https://oai.deapi.ai/v1`, env `DEAPI_OAI_BASE_URL`; same API key).
+  `chat.completions.create()` returns a typed `ChatCompletion` (with `reasoning_content`,
+  `reasoning_details` and `usage.cost`) or, with `stream: true`, a `ChatCompletionStream` (async
+  iterable of chunks, `finalCompletion()`, `abort()`), which works in every supported runtime.
+  `createWithResponse()` also returns the `X-DeAPI-Cost` header. `chat.models()` lists the chat
+  models with their per-token pricing. OpenAI-shaped error bodies map to the usual error classes. Chat requests are never retried
+  automatically (a retried completion is billed again).
+- `client.http.requestStream()`: a request with the usual retries and error mapping whose response
+  body is left unread for streaming; `retry: false` request option disables automatic retries.
 - `client.transcription.transcribeSync()` and `transcribeSyncPrice()`: fast transcription for
   short audio clips, with the transcript, detected language, duration, price and optional segment
   or word timestamps in the response (`SyncTranscription`). Longer audio goes to the regular

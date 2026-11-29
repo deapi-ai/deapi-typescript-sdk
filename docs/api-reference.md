@@ -13,6 +13,7 @@ Install: `npm install @deapi/sdk`.
 - [Resource: audio](#resource-audio)
 - [Resource: video](#resource-video)
 - [Resource: transcription](#resource-transcription)
+- [Resource: chat](#resource-chat)
 - [Resource: embeddings](#resource-embeddings)
 - [Resource: ocr](#resource-ocr)
 - [Resource: prompts](#resource-prompts)
@@ -42,6 +43,7 @@ import { DeapiClient } from '@deapi/sdk';
 const client = new DeapiClient({
   apiKey?: string,                 // falls back to DEAPI_API_KEY. Format: sk-dp-<id>-<secret>
   baseUrl?: string,                // falls back to DEAPI_BASE_URL (default "https://api.deapi.ai")
+  oaiBaseUrl?: string,             // OpenAI-compatible API for client.chat; DEAPI_OAI_BASE_URL (default "https://oai.deapi.ai/v1")
   timeout?: number,                // per-request timeout in ms (default 30 000; 0 disables)
   maxRetries?: number,             // retry attempts (default 3), see "Retry policy"
   apiVersion?: string,             // falls back to DEAPI_API_VERSION (only "v2" is accepted, default)
@@ -79,9 +81,10 @@ account and key-management endpoints.
 | `client[Symbol.asyncDispose]()` | `Promise<void>` | `await using client = new DeapiClient()` support |
 | `client.config` | `ClientConfig` | Resolved, frozen configuration (contains the API key: never log it) |
 | `client.http` | `HttpClient` | Low-level HTTP layer, see [Low-level HTTP](#low-level-http) |
+| `client.chat` | `Chat` | LLM chat on the OpenAI-compatible API, see [Resource: chat](#resource-chat) |
 
-**Resources:** `images`, `audio`, `video`, `transcription`, `embeddings`, `ocr`, `prompts`,
-`models`, `jobs`, `account` and `keys`.
+**Resources:** `images`, `audio`, `video`, `transcription`, `chat`, `embeddings`, `ocr`,
+`prompts`, `models`, `jobs`, `account` and `keys`.
 
 ### Model-card defaults
 
@@ -474,6 +477,85 @@ interface TranscriptWord { word; start; end; speaker; score }
 ```
 
 ---
+
+## Resource: chat
+
+LLM chat on deAPI's OpenAI-compatible API (`config.oaiBaseUrl`, default `https://oai.deapi.ai/v1`),
+authenticated with the same API key. Shapes follow OpenAI Chat Completions; unknown fields are
+kept on responses and sent as given on requests.
+
+### `chat.completions.create()`
+
+```ts
+const completion: ChatCompletion = await client.chat.completions.create({
+  model: string,                       // e.g. "qwen3.8-flash", see chat.models()
+  messages: ChatMessageParam[],        // system | developer | user | assistant | tool
+  max_tokens?: number,
+  max_completion_tokens?: number,
+  temperature?: number,
+  top_p?: number,
+  stop?: string | string[],
+  tools?: ChatFunctionTool[],
+  tool_choice?: 'none' | 'auto' | 'required' | { type: 'function', function: { name } },
+  parallel_tool_calls?: boolean,
+  response_format?: { type: 'text' | 'json_object' } | { type: 'json_schema', json_schema },
+  reasoning_effort?: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max',
+  stream?: false,
+  // ...any other OpenAI parameter
+}, options?: RequestCallOptions);
+
+const stream: ChatCompletionStream = await client.chat.completions.create({ ...params, stream: true });
+```
+
+| Field | Meaning |
+|-------|---------|
+| `choices[i].message.content` | Answer text (`null` with tool calls) |
+| `choices[i].message.reasoning_content` | Reasoning text, when the model returns it |
+| `choices[i].message.reasoning_details` | Opaque reasoning blocks (some models); send them back in the next assistant message |
+| `choices[i].message.tool_calls` | Function calls (`function.arguments` is a JSON string) |
+| `usage.cost` | USD charged |
+
+`ChatCompletionStream` is an async iterable of `ChatCompletionChunk` (`choices[i].delta` with
+`content`, `reasoning_content`, `reasoning_details`, `tool_calls`), readable once. Unless you pass
+`stream_options`, the SDK sends `{ include_usage: true }`, so the last chunk has empty `choices` and
+`usage` (with `cost`). `stream.finalCompletion()` reads the rest and assembles a `ChatCompletion`;
+`stream.abort()` closes the connection, as does leaving the loop early; `stream.response` has the
+headers. An error event inside the stream throws `DeapiError`; a dropped connection throws
+`NetworkError`. The stream uses only `fetch`, `ReadableStream` and `TextDecoder` (every runtime).
+
+`createWithResponse(params)` (non-streaming) resolves to `{ data, response, cost }`, where `cost`
+is the `X-DeAPI-Cost` header as a number (`undefined` when absent).
+
+Timeouts: without a per-call `timeout`, chat waits `max(client timeout, CHAT_MIN_TIMEOUT_MS)`
+(10 minutes); for a stream, that covers the wait for the response headers only.
+
+Retries: chat requests are **never retried automatically**, not even after a 429: the API bills a
+retried completion again (it ignores `Idempotency-Key`). Catch `RateLimitError` and wait
+`err.retryAfter` seconds yourself if you want to retry.
+
+API rules worth knowing (see the [deAPI docs](https://docs.deapi.ai)): `max_tokens` includes
+reasoning tokens (a small cap with reasoning on can return empty content and
+`finish_reason: "length"`); `n` must be 1; `logprobs` is rejected; images are most reliable as
+base64 `data:` URLs; not every model accepts every `reasoning_effort` (400 lists the supported
+ones).
+
+Errors: the OpenAI-shaped body `{"error": {"message", "type", "code"}}` maps to the usual classes
+(401 `AuthenticationError`, 402 `PaymentRequiredError`, 429 `RateLimitError`, 5xx `ServerError`);
+`err.code` is `error.code`, else `error.type`.
+
+### `chat.models()`
+
+```ts
+const models: ChatModel[] = await client.chat.models(options?);
+```
+
+`GET /models` on the OpenAI-compatible API, keeping the chat models (entries with `pricing`; media
+models are listed there too, without it). Each has `id`, `context_length`,
+`top_provider.max_completion_tokens`, `architecture.input_modalities`, `supported_parameters` and
+`pricing` (`prompt`, `completion`, `input_cache_read`, `input_cache_write`: USD per token as decimal
+strings).
+
+The official `openai` package also works against `https://oai.deapi.ai/v1` with a deAPI key.
 
 ## Resource: embeddings
 
@@ -1094,6 +1176,7 @@ client.http.request<T>(method, url, options): Promise<T>
 |----------|---------|-------------|
 | `DEAPI_API_KEY` | *(required)* | API key, `sk-dp-<id>-<secret>` |
 | `DEAPI_BASE_URL` | `https://api.deapi.ai` | API base URL |
+| `DEAPI_OAI_BASE_URL` | `https://oai.deapi.ai/v1` | OpenAI-compatible API base URL (`client.chat`) |
 | `DEAPI_API_VERSION` | `v2` | API version (only `v2` is accepted) |
 | `DEAPI_FILL_MODEL_DEFAULTS` | on | `0` / `false` / `no` / `off` stops the SDK filling unset parameters from model-card defaults |
 | `DEAPI_CLIENT_ID` | *(discovered)* | Client ID for `client.realtime()` when `clientId` is not passed |

@@ -78,6 +78,8 @@ export interface RequestOptions extends RequestCallOptions {
   params?: Record<string, QueryValue>;
   /** Extra headers for this request. */
   headers?: Record<string, string>;
+  /** `false` disables automatic retries for this request (e.g. a request a retry would bill again). */
+  retry?: boolean;
 }
 
 function formString(value: string | number | boolean): string {
@@ -287,14 +289,38 @@ export class HttpClient {
     url: string,
     options: RequestOptions = {},
   ): Promise<{ data: T; response: Response }> {
+    const { data, response } = await this.withRetries(method, url, options, false);
+    return { data: data as T, response };
+  }
+
+  /**
+   * Like {@link requestWithResponse} (same retries and error mapping), but returns the successful
+   * `Response` with its body **unread**, for streaming (e.g. server-sent events). The timeout covers
+   * only the wait for the response headers; `options.signal` keeps controlling the body. Call
+   * `release()` once the body is consumed or cancelled.
+   */
+  async requestStream(
+    method: string,
+    url: string,
+    options: RequestOptions = {},
+  ): Promise<{ response: Response; release: () => void }> {
+    const { response, release } = await this.withRetries(method, url, options, true);
+    return { response, release: release ?? (() => {}) };
+  }
+
+  private async withRetries(
+    method: string,
+    url: string,
+    options: RequestOptions,
+    raw: boolean,
+  ): Promise<{ data: unknown; response: Response; release?: () => void }> {
     const upper = method.toUpperCase();
     const fullUrl = this.buildUrl(url, options.params);
     let lastError: Error | undefined;
 
     for (let attempt = 0; attempt <= this.config.maxRetries; attempt++) {
       try {
-        const { data, response } = await this.attempt(upper, fullUrl, options, attempt);
-        return { data: data as T, response };
+        return await this.attempt(upper, fullUrl, options, attempt, raw);
       } catch (err) {
         if (!(err instanceof RateLimitError || err instanceof ServerError || err instanceof NetworkError)) {
           throw err;
@@ -302,6 +328,7 @@ export class HttpClient {
         lastError = err;
         // A one-shot stream body was consumed by this attempt and cannot be sent again.
         if (isStream(options.body)) throw err;
+        if (options.retry === false) throw err;
         const wait = this.shouldRetry(err, attempt, upper);
         if (wait === undefined) throw err;
         await this.sleep(wait, options.signal);
@@ -382,13 +409,18 @@ export class HttpClient {
     return base + Math.ceil(uploadBytes / UPLOAD_MIN_BYTES_PER_SEC) * 1000;
   }
 
-  /** One attempt: send, map the status, read and parse the body, all under the timeout. */
+  /**
+   * One attempt: send, map the status, read and parse the body, all under the timeout. With `raw`,
+   * the body is left unread, the timeout stops at the response headers, and the caller signal stays
+   * linked until `release()`.
+   */
   private async attempt(
     method: string,
     url: string,
     options: RequestOptions,
     attempt: number,
-  ): Promise<{ data: unknown; response: Response }> {
+    raw = false,
+  ): Promise<{ data: unknown; response: Response; release?: () => void }> {
     const { body, contentType, uploadBytes } = this.buildBody(options);
     const headers: Record<string, string> = { ...this.defaultHeaders(), ...(options.headers ?? {}) };
     if (contentType) headers['Content-Type'] = contentType;
@@ -399,6 +431,7 @@ export class HttpClient {
     const combined = combineSignals([timeoutController.signal, options.signal]);
     const fail = (err: unknown, beforeResponse: boolean): unknown =>
       this.transportError(err, options, timeoutController, timeout, beforeResponse);
+    let keepSignals = false;
     try {
       const init: RequestInit = { method, headers };
       if (body !== undefined) init.body = body;
@@ -413,6 +446,10 @@ export class HttpClient {
       }
       this.notifyResponse(method, url, response, attempt);
       await this.raiseForStatus(response);
+      if (raw) {
+        keepSignals = true;
+        return { data: undefined, response, release: () => combined.dispose() };
+      }
       let text: string;
       try {
         text = await response.text();
@@ -422,7 +459,7 @@ export class HttpClient {
       return { data: this.parseBody(text, response.status), response };
     } finally {
       if (timer !== undefined) clearTimeout(timer);
-      combined.dispose();
+      if (!keepSignals) combined.dispose();
     }
   }
 
@@ -489,12 +526,18 @@ export class HttpClient {
     }
     const body: Record<string, unknown> = isPlainObject(parsed) ? parsed : {};
 
+    // The OpenAI-compatible API nests its error: {"error": {"message", "type", "code"}}.
+    const nested = isPlainObject(body.error) ? body.error : undefined;
     let message: unknown = body.message;
-    if (typeof message !== 'string' || !message) message = body.error;
+    if (typeof message !== 'string' || !message) message = nested ? nested.message : body.error;
     if (typeof message !== 'string' || !message) message = text || `HTTP ${status}`;
     const msg = message as string;
 
-    const code = typeof body.code === 'string' && body.code ? body.code : undefined;
+    let code = typeof body.code === 'string' && body.code ? body.code : undefined;
+    if (code === undefined && nested) {
+      if (typeof nested.code === 'string' && nested.code) code = nested.code;
+      else if (typeof nested.type === 'string' && nested.type) code = nested.type;
+    }
     const base = { statusCode: status, body, code, headers: response.headers };
 
     if (status === 401) throw new AuthenticationError(msg, base);
