@@ -57,8 +57,10 @@ with Python SDK 0.6.1 (deAPI API v2).
   still missing (reconnects reuse it; concurrent `connect()` calls share it; `close()` stops
   waiting for it). The client reuses the response for its other sessions for 5 minutes, where the
   Python SDK requests it once per session; a failed request is not cached.
-  There is no hard-coded WebSocket server. `rt.clientId` is `undefined` until `connect()` when it is
-  discovered. A failed discovery request throws the usual API error and leaves the session `idle`
+  Where `GET /websocket` is not available (404), `connect()` falls back to the
+  built-in production WebSocket server and app key and needs only the Client ID (`clientId` or
+  `DEAPI_CLIENT_ID`); without it, a `RealtimeError` names what to set. `rt.clientId` is `undefined`
+  until `connect()` when it is discovered. A failed discovery request throws the usual API error and leaves the session `idle`
   (retryable); an unusable response throws `RealtimeError`. `client.realtime(options)` is accepted
   besides `client.realtime(clientId, options)`.
 - `client.websocketConfig()` returns the account's realtime connection settings (`GET /websocket`,

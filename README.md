@@ -157,9 +157,9 @@ const client = new DeapiClient({
 | `fetch` | | `globalThis.fetch` |
 | `defaultHeaders` | | none |
 | `logger` | | `console` |
-| `clientId` (`client.realtime()`) | `DEAPI_CLIENT_ID` | discovered from the API |
-| `wsUrl` (`client.realtime()`) | `DEAPI_WS_URL` | discovered from the API |
-| `appKey` (`client.realtime()`) | `DEAPI_WS_APP_KEY` | discovered from the API |
+| `clientId` (`client.realtime()`) | `DEAPI_CLIENT_ID` | discovered from the API (required where discovery is not available) |
+| `wsUrl` (`client.realtime()`) | `DEAPI_WS_URL` | discovered from the API, else the production server |
+| `appKey` (`client.realtime()`) | `DEAPI_WS_APP_KEY` | discovered from the API, else the production app key |
 | `authUrl` (`client.realtime()`) | `DEAPI_WS_AUTH_URL` | discovered from the API, else `{baseUrl}/broadcasting/auth` |
 
 **All durations in the TypeScript SDK are milliseconds** (the Python SDK uses seconds).
@@ -652,7 +652,7 @@ submitting jobs so no event is missed:
 import { DeapiClient } from '@deapi/sdk';
 
 const client = new DeapiClient();
-const rt = client.realtime(); // no settings needed: the SDK asks the API where to connect
+const rt = client.realtime(); // Client ID from DEAPI_CLIENT_ID or discovered; the server is automatic
 await rt.connect();
 try {
   const job = await client.images.generate({ prompt: 'a cat in space', model: 'Flux1schnell' });
@@ -680,7 +680,12 @@ try {
   dashboard; servers handling many users should pass it explicitly per user
   (`client.realtime(clientId, options)`; `client.realtime(options)` works too). A `clientId` that
   does not belong to the API key throws `RealtimeError`.
-- **Discovery errors.** A failed `GET /websocket` throws the usual API error (for example
+- **Discovery is optional.** Where `GET /websocket` is not available (it answers 404),
+  `connect()` falls back to the built-in production WebSocket server and app key, so only the
+  **Client ID** is needed: pass `clientId` or set `DEAPI_CLIENT_ID`. Without one, `connect()`
+  throws `RealtimeError` saying so. A non-production `baseUrl` gets no built-in server: pass
+  `wsUrl` and `appKey` too.
+- **Discovery errors.** Any other failed `GET /websocket` throws the usual API error (for example
   `AuthenticationError`) from `connect()` and leaves the session `idle`, so `connect()` can be
   retried; an unusable response throws `RealtimeError`. `close()` cancels a pending discovery.
 - **`rt.wait(jobOrRequestId, { onProgress, maxWait, pollInterval })`** accepts a `Job` or a request id.
@@ -1152,8 +1157,8 @@ img.src = result.result_url!; // a storage URL: no key needed
 - **Never persist or log the key** (no `localStorage`, cookies or URL parameters). If you must keep
   it across reloads, prefer `sessionStorage` and tell the user. Offer a "forget key" button.
 - **Environment variables are not read** in the browser (not even a bundler's `process.env` shim):
-  pass `apiKey` (and `baseUrl`) explicitly. `client.realtime()` discovers the Client ID and the
-  WebSocket server from the API, so it needs no settings there either.
+  pass `apiKey` (and `baseUrl`) explicitly, and the Client ID to `client.realtime(clientId)` where
+  the API does not provide it (see [Real-time updates](#real-time-updates-websocket)).
 - **CORS.** The API allows the request headers `Content-Type`, `Authorization`, `X-Acting-As-User`,
   `X-Requested-With`, `Accept` and `Origin`. The SDK sends only those in the browser (it leaves out
   its `User-Agent` there, which would otherwise break the preflight). Any `defaultHeaders` or

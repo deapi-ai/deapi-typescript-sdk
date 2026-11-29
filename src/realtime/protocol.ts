@@ -16,6 +16,14 @@ export const CLIENT_NAME = 'deapi-ts';
 
 export const BROADCASTING_AUTH_PATH = '/broadcasting/auth';
 
+/**
+ * Production WebSocket server and its public Pusher app key (not a secret: every client sends it in
+ * the connection URL). Used only when `GET /websocket` is not available (404) and the client talks
+ * to the production API; discovered or explicit settings always win.
+ */
+export const DEFAULT_WS_URL = 'wss://soketi.deapi.ai';
+export const DEFAULT_APP_KEY = 'depin-api-prod-key';
+
 export const STATUS_EVENT = 'request.status.updated';
 export const CLIENT_CHANNEL_PREFIX = 'private-client.';
 

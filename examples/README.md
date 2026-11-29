@@ -35,7 +35,7 @@ Requires Node.js 20.16+. `realtime_status.ts` needs Node.js 22+ for the global `
 | [`transcription_sync.ts`](transcription_sync.ts) | Fast transcription of a short audio clip with word timestamps; falls back to the regular transcription | `npx tsx examples/transcription_sync.ts voice-note.webm` (required) |
 | [`tts_and_audio.ts`](tts_and_audio.ts) | Text-to-speech and price quotes; voice cloning; music | `voice_sample.wav` argument; `COMPOSE=1` |
 | [`video_generation.ts`](video_generation.ts) | Text-to-video; image-to-video, audio-to-video and upscale of your files | `FIRST_FRAME`, `LAST_FRAME`, `AUDIO`, `VIDEO` env vars |
-| [`realtime_status.ts`](realtime_status.ts) | Live progress over WebSocket; `--watch` prints every event on your channel | optional `DEAPI_CLIENT_ID` |
+| [`realtime_status.ts`](realtime_status.ts) | Live progress over WebSocket; `--watch` prints every event on your channel | `DEAPI_CLIENT_ID` (needed where the API does not provide it) |
 | [`webhook_server.ts`](webhook_server.ts) | `node:http` server that verifies and handles webhook deliveries | `DEAPI_WEBHOOK_SECRET`, `PORT` |
 
 Local files are always read with `fileFromPath()`: the SDK never treats a plain string as a file

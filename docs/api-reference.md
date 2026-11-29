@@ -838,8 +838,8 @@ Live job status over one WebSocket connection.
 
 ```ts
 const rt: Realtime = client.realtime(clientId?: string | number, { // or client.realtime({ ... })
-  wsUrl?: string,              // falls back to DEAPI_WS_URL, then discovery
-  appKey?: string,             // falls back to DEAPI_WS_APP_KEY, then discovery
+  wsUrl?: string,              // falls back to DEAPI_WS_URL, then discovery, then the production server (404 only)
+  appKey?: string,             // falls back to DEAPI_WS_APP_KEY, then discovery, then the production app key (404 only)
   connectTimeout?: number,     // ms (default 30 000)
   WebSocket?: WebSocketConstructor, // default globalThis.WebSocket; pass the `ws` package on Node 20
   authUrl?: string,            // falls back to DEAPI_WS_AUTH_URL, then the discovered auth_endpoint, then "{baseUrl}/broadcasting/auth"
@@ -863,6 +863,15 @@ set in the environment. A failed discovery request throws the normal API error (
 `AuthenticationError`) and leaves the session `idle`, so `connect()` can be retried; a malformed
 response, an unsupported `connection.protocol` or an unexpected `event` throws `RealtimeError`.
 A discovered Client ID is redacted from error messages like an explicit one.
+
+**When discovery is not available.** If `GET /websocket` answers **404**, `connect()` does not
+fail: with the production `baseUrl` it uses the
+built-in production WebSocket server and public app key for whatever is missing, and the channel
+`private-client.{clientId}` authorized at `{baseUrl}/broadcasting/auth`. The Client ID has no
+default, so pass `clientId` or set `DEAPI_CLIENT_ID`; without it (or, for a non-production
+`baseUrl`, without `wsUrl` and `appKey`) `connect()` throws `RealtimeError` (`statusCode` 404, the
+`NotFoundError` as `cause`) naming the missing settings, and the session stays `idle`.
+`client.websocketConfig()` itself still throws `NotFoundError` there.
 
 `authUrl` overrides the channel authorization endpoint (it also wins over a discovered
 `auth_endpoint`). It must be an absolute `http://` or `https://` URL (validated when the session is
@@ -1271,9 +1280,9 @@ client.http.request<T>(method, url, options): Promise<T>
 | `DEAPI_OAI_BASE_URL` | `https://oai.deapi.ai/v1` | OpenAI-compatible API base URL (`client.chat`) |
 | `DEAPI_API_VERSION` | `v2` | API version (only `v2` is accepted) |
 | `DEAPI_FILL_MODEL_DEFAULTS` | on | `0` / `false` / `no` / `off` stops the SDK filling unset parameters from model-card defaults |
-| `DEAPI_CLIENT_ID` | *(discovered)* | Client ID for `client.realtime()` when `clientId` is not passed |
-| `DEAPI_WS_URL` | *(discovered)* | WebSocket URL override for `client.realtime()` |
-| `DEAPI_WS_APP_KEY` | *(discovered)* | WebSocket app key override for `client.realtime()` |
+| `DEAPI_CLIENT_ID` | *(discovered; required where discovery answers 404)* | Client ID for `client.realtime()` when `clientId` is not passed |
+| `DEAPI_WS_URL` | *(discovered, else the production server)* | WebSocket URL override for `client.realtime()` |
+| `DEAPI_WS_APP_KEY` | *(discovered, else the production app key)* | WebSocket app key override for `client.realtime()` |
 | `DEAPI_WS_AUTH_URL` | *(discovered, else `{baseUrl}/broadcasting/auth`)* | Channel authorization endpoint for `client.realtime()` (receives the API key) |
 
 Unset realtime values are fetched from `GET /websocket` at connect time.

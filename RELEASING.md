@@ -9,9 +9,16 @@ step below and read the diff before tagging.
 
 ## Prerequisites
 
-- **`GET /api/v2/websocket` is live on production.** `client.realtime()` without explicit
-  `clientId` / `wsUrl` / `appKey` discovers its connection settings from that endpoint; the SDK has
-  no built-in WebSocket server any more. Check it with any API key before the first release:
+- The CI workflow is green on `main`.
+
+### Nice to have (not a blocker)
+
+- **`GET /api/v2/websocket` is live on production.** `client.realtime()` discovers its connection
+  settings from that endpoint when `clientId` / `wsUrl` / `appKey` are not given. While it answers
+  404, realtime still works: the SDK falls back to the
+  built-in production WebSocket server and app key and needs only the Client ID (`clientId` or
+  `DEAPI_CLIENT_ID`); unit tests cover that fallback. Once the endpoint ships, no setting is needed
+  at all. Check it with any API key:
 
   ```bash
   curl -s -H "Authorization: Bearer $DEAPI_API_KEY" https://api.deapi.ai/api/v2/websocket
@@ -21,7 +28,6 @@ step below and read the diff before tagging.
 
   With `DEAPI_API_KEY` set, `npm run test:integration` checks the same thing through the SDK (free
   calls only: it reads the settings and opens and closes one connection; no job is submitted).
-- The CI workflow is green on `main`.
 
 ## One-time setup
 
