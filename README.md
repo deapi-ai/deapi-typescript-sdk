@@ -399,7 +399,7 @@ await client.embeddings.create({
 
 await client.ocr.extract({
   image: await fileFromPath('scan.png'),
-  model: 'Nanonets_Ocr_S_F16',
+  model: 'LightOnOcr_3_4B_Q8',
   return_result_in_response: true,
 });
 ```

@@ -63,10 +63,10 @@ describe('prompts.enhance', () => {
       json: { prompt: 'better', negative_prompt: null },
     });
     const client = makeClient(mock);
-    const result = await client.prompts.enhance({ prompt: 'a cat', type: 'audio.music', model_slug: 'AceStep_1_5_Turbo' });
+    const result = await client.prompts.enhance({ prompt: 'a cat', type: 'audio.music', model_slug: 'AceStep_1_5_XL_Turbo_INT8' });
     expect(result.prompt).toBe('better');
     expect(result.negative_prompt).toBeNull();
-    expect(formFields(mock.last.form)).toMatchObject({ type: 'audio.music', model_slug: 'AceStep_1_5_Turbo' });
+    expect(formFields(mock.last.form)).toMatchObject({ type: 'audio.music', model_slug: 'AceStep_1_5_XL_Turbo_INT8' });
   });
 
   it('accepts a data-wrapped response', async () => {

@@ -267,11 +267,11 @@ describe('audio.compose (music)', () => {
   it('is JSON without reference_audio', async () => {
     const mock = new MockFetch().on('POST', 'audio/music', submitted());
     const client = makeClient(mock);
-    await client.audio.compose({ caption: 'lofi', model: 'AceStep_1_5_Turbo', duration: 30, lyrics: '[Instrumental]' });
+    await client.audio.compose({ caption: 'lofi', model: 'AceStep_1_5_XL_Turbo_INT8', duration: 30, lyrics: '[Instrumental]' });
     expect(isMultipart(mock.last)).toBe(false);
     expect(mock.last.json).toEqual({
       caption: 'lofi',
-      model: 'AceStep_1_5_Turbo',
+      model: 'AceStep_1_5_XL_Turbo_INT8',
       duration: 30,
       lyrics: '[Instrumental]',
     });
