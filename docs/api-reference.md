@@ -389,17 +389,16 @@ the quote is lower than the charge.
 
 ### `transcribeSync()` / `transcribeSyncPrice()`
 
-Fast transcription of **short audio only: up to 60 seconds and 16 MiB per file.** For voice notes,
-commands and short clips; for anything longer use the regular (async) transcription, `create()`.
+Fast transcription for short audio clips; use the regular (async) transcription, `create()`, for
+longer audio. For voice notes, commands and short clips. The API sets the length and size limits
+(see the [deAPI docs](https://docs.deapi.ai)); the SDK does not check them itself.
 
 The transcript is in the HTTP response, with no job, polling or webhook. File uploads only (no
-URLs). The language is detected (no `lang` parameter) and returned as `language`. Limits are
-exported as `SYNC_TRANSCRIPTION_MAX_SECONDS` (60) and `SYNC_TRANSCRIPTION_MAX_BYTES` (16 MiB); a
-larger file, or a `duration_seconds` over 60 for a quote, throws `Error` before any request.
+URLs). The language is detected (no `lang` parameter) and returned as `language`.
 
 ```ts
 const result: SyncTranscription = await client.transcription.transcribeSync({
-  source_file: FileInput,              // up to 60 s and 16 MiB; AAC, MP3, MP4/M4A, OGG, WAV, WebM, FLAC
+  source_file: FileInput,              // short clip; AAC, MP3, MP4/M4A, OGG, WAV, WebM, FLAC
   model?: string,                      // default SYNC_TRANSCRIPTION_MODEL ('FluidSpeechPro')
   include_ts?: boolean,                // implied by ts_level
   ts_level?: 'segment' | 'word',       // default 'segment'
@@ -408,7 +407,7 @@ const result: SyncTranscription = await client.transcription.transcribeSync({
 const quote: PriceResult = await client.transcription.transcribeSyncPrice({
   model?: string,                      // default SYNC_TRANSCRIPTION_MODEL
   source_file?: FileInput,             // exactly one of source_file / duration_seconds
-  duration_seconds?: number,           // up to 60
+  duration_seconds?: number,
 });
 ```
 
@@ -428,7 +427,7 @@ Errors (the usual classes, see [Errors](#errors)):
 
 | Error | Cause |
 |-------|-------|
-| `ValidationError` with `errors.source_file` | Clip over 60 s, empty, unreadable, wrong type or too large; the message points to `create()` |
+| `ValidationError` with `errors.source_file` | Clip too long (the API's message states the limit), empty, unreadable, wrong type or too large; the message also points to `create()` |
 | `NotFoundError` (404), or `ValidationError` with `errors.model` | Fast transcription is not available for this account |
 | `InsufficientBalanceError` | Account out of credit |
 | `RateLimitError` | Rate limited (shares the transcription limit); 429s are retried |

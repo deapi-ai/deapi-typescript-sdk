@@ -75,12 +75,7 @@ export type {
 } from './resources/video.js';
 export { Audio } from './resources/audio.js';
 export type { SynthesizeParams, SynthesizePriceParams, ComposeParams, ComposePriceParams } from './resources/audio.js';
-export {
-  Transcription,
-  SYNC_TRANSCRIPTION_MODEL,
-  SYNC_TRANSCRIPTION_MAX_SECONDS,
-  SYNC_TRANSCRIPTION_MAX_BYTES,
-} from './resources/transcription.js';
+export { Transcription, SYNC_TRANSCRIPTION_MODEL } from './resources/transcription.js';
 export type {
   TranscriptionParams,
   TranscriptionPriceParams,

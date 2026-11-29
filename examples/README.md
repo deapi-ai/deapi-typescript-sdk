@@ -30,7 +30,7 @@ Requires Node.js 20.16+. `realtime_status.ts` needs Node.js 22+ for the global `
 | [`async_batch.ts`](async_batch.ts) | Submits four jobs concurrently and waits for all of them with `Promise.allSettled` | |
 | [`error_handling.ts`](error_handling.ts) | Telling error classes apart, price vs. balance check, manual polling | |
 | [`transcription.ts`](transcription.ts) | JSON transcript from a URL, file upload, price quotes | `npx tsx examples/transcription.ts interview.mp3` |
-| [`transcription_sync.ts`](transcription_sync.ts) | Fast transcription of short audio (up to 60 s, 16 MiB) with word timestamps; falls back to the regular transcription | `npx tsx examples/transcription_sync.ts voice-note.webm` (required) |
+| [`transcription_sync.ts`](transcription_sync.ts) | Fast transcription of a short audio clip with word timestamps; falls back to the regular transcription | `npx tsx examples/transcription_sync.ts voice-note.webm` (required) |
 | [`tts_and_audio.ts`](tts_and_audio.ts) | Text-to-speech and price quotes; voice cloning; music | `voice_sample.wav` argument; `COMPOSE=1` |
 | [`video_generation.ts`](video_generation.ts) | Text-to-video; image-to-video, audio-to-video and upscale of your files | `FIRST_FRAME`, `LAST_FRAME`, `AUDIO`, `VIDEO` env vars |
 | [`realtime_status.ts`](realtime_status.ts) | Live progress over WebSocket; `--watch` prints every event on your channel | optional `DEAPI_CLIENT_ID` |

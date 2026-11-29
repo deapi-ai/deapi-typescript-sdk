@@ -41,7 +41,7 @@ with JavaScript idioms where they differ (see [Differences from the Python SDK](
 - **Video generation**: text-to-video, image-to-video (keyframes or reference images/videos/audio), audio-to-video, upscale
 - **Video description**: timestamped events and scenes of a video
 - **Audio**: text-to-speech (with voice cloning), text-to-music (with a style reference)
-- **Transcription**: URLs and file uploads, plain-text or structured JSON transcripts; fast transcription of short audio (up to 60 s)
+- **Transcription**: URLs and file uploads, plain-text or structured JSON transcripts; fast transcription of short audio clips
 - **Embeddings, OCR, prompt enhancement**
 - **Account and keys**: balance, usage, payments, API-key management (ADMIN keys)
 - **Job polling**: `await job.wait()` with exponential backoff, resumable after a timeout
@@ -346,10 +346,11 @@ timestamps inline. `client.transcription.getTranscript(result)` (or
 `parseTranscript(raw)`) handles both and returns a `Transcript` whose `format` is `"json"` or
 `"text"` (`segments` is empty for text). Result URLs are downloaded without your API key.
 
-#### Fast transcription (short audio, up to 60 s)
+#### Fast transcription (short audio clips)
 
-**Short audio only: up to 60 seconds and 16 MiB per file.** For voice notes, commands and short
-clips; for anything longer use the regular (async) transcription, `create()` above.
+**Fast transcription for short audio clips** (currently up to 60 s; see the
+[deAPI docs](https://docs.deapi.ai) for the current limits). For voice notes, commands and short clips; for
+anything longer use the regular (async) transcription, `create()` above.
 
 `transcribeSync()` returns the transcript in the HTTP response: no job, no polling, no webhook.
 
@@ -379,9 +380,9 @@ const quote = await client.transcription.transcribeSyncPrice({ duration_seconds:
 ```
 
 Accepted formats: AAC, MP3, MP4/M4A, OGG, WAV, WebM and FLAC, including browser voice notes
-(WebM/MP4). A file over 16 MiB is refused before upload (`SYNC_TRANSCRIPTION_MAX_BYTES`), and a
-price quote for more than 60 s before any request. A clip over 60 seconds or an unreadable file is a
-`ValidationError` with `errors.source_file` whose message points to `create()`.
+(WebM/MP4). The API sets the limits; the SDK does not check length or size itself. A clip that is
+too long or an unreadable file is a `ValidationError` with `errors.source_file`: its message is the
+API's (it states the current limit) plus a pointer to `create()`.
 
 Synchronous transcription is in limited availability; accounts without access get a 404 or a 422
 on `model`. `isSyncTranscriptionUnavailable(err)` recognises both, and the error stays a
@@ -1104,7 +1105,7 @@ The [`examples/`](examples/) directory contains runnable scripts (see
 | [`basic_image.ts`](examples/basic_image.ts) | Image generation, transformation, upscale, background removal |
 | [`async_batch.ts`](examples/async_batch.ts) | Concurrent job submission with `Promise.all` |
 | [`transcription.ts`](examples/transcription.ts) | Transcription from a URL or a file, structured transcripts, price quotes |
-| [`transcription_sync.ts`](examples/transcription_sync.ts) | Fast transcription of short audio (up to 60 s), with a fallback to the regular transcription |
+| [`transcription_sync.ts`](examples/transcription_sync.ts) | Fast transcription of a short audio clip, with a fallback to the regular transcription |
 | [`tts_and_audio.ts`](examples/tts_and_audio.ts) | Text-to-speech and music generation |
 | [`video_generation.ts`](examples/video_generation.ts) | Text-to-video, image-to-video, audio-to-video, upscale |
 | [`realtime_status.ts`](examples/realtime_status.ts) | Live job progress over WebSocket |

@@ -3,8 +3,6 @@ import {
   InsufficientBalanceError,
   NotFoundError,
   RateLimitError,
-  SYNC_TRANSCRIPTION_MAX_BYTES,
-  SYNC_TRANSCRIPTION_MAX_SECONDS,
   SYNC_TRANSCRIPTION_MODEL,
   ServerError,
   ValidationError,
@@ -146,26 +144,19 @@ describe('transcription.transcribeSync', () => {
     const err = await client.transcription.transcribeSync({ source_file: BYTES('a') }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ValidationError);
     expect((err as ValidationError).errors.source_file?.[0]).toMatch(/up to 60 s/);
-    expect((err as Error).message).toMatch(/^The audio is too long\. .*short audio only.*transcription\.create\(\)/);
+    expect((err as Error).message).toBe(
+      'The audio is too long. Fast transcription is for short audio clips; for longer audio use the ' +
+        'regular transcription, client.transcription.create().',
+    );
     expect(isSyncTranscriptionUnavailable(err)).toBe(false);
   });
 
-  it('refuses a file over 16 MiB before uploading it, pointing to create()', async () => {
-    const mock = new MockFetch();
+  it('leaves length and size limits to the API (no local checks)', async () => {
+    const mock = new MockFetch().on('POST', SYNC, { json: { data: PLAIN } }).on('POST', SYNC_PRICE, priced(1));
     const client = makeClient(mock);
-    const big = new Uint8Array(SYNC_TRANSCRIPTION_MAX_BYTES + 1);
-    const err = await client.transcription.transcribeSync({ source_file: big }).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(Error);
-    expect((err as Error).message).toMatch(/16\.0 MiB.*up to 60 s and 16 MiB.*transcription\.create\(\)/);
-    await expect(client.transcription.transcribeSyncPrice({ source_file: big })).rejects.toThrow(/16 MiB/);
-    expect(mock.calls).toHaveLength(0);
-  });
-
-  it('accepts a file of exactly 16 MiB', async () => {
-    const mock = new MockFetch().on('POST', SYNC, { json: { data: PLAIN } });
-    const client = makeClient(mock);
-    await client.transcription.transcribeSync({ source_file: new Uint8Array(SYNC_TRANSCRIPTION_MAX_BYTES) });
-    expect(mock.calls).toHaveLength(1);
+    await client.transcription.transcribeSync({ source_file: new Uint8Array(17 * 1024 * 1024) });
+    await client.transcription.transcribeSyncPrice({ duration_seconds: 3600 });
+    expect(mock.calls).toHaveLength(2);
   });
 
   it('recognises "not available" as a 404', async () => {
@@ -174,7 +165,7 @@ describe('transcription.transcribeSync', () => {
     const err = await client.transcription.transcribeSync({ source_file: BYTES('a') }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(NotFoundError);
     expect(isSyncTranscriptionUnavailable(err)).toBe(true);
-    expect((err as Error).message).toMatch(/not available for this account; use client\.transcription\.create\(\)/);
+    expect((err as Error).message).toMatch(/not available for this account; use the regular transcription, client\.transcription\.create\(\)/);
     expect(mock.calls).toHaveLength(1);
   });
 
@@ -270,17 +261,6 @@ describe('transcription.transcribeSyncPrice', () => {
     const [file] = formValues(mock.last.form, 'source_file') as File[];
     expect(file!.name).toBe('clip.wav');
     expect(await file!.text()).toBe('wav');
-  });
-
-  it('refuses a duration over 60 s before any request, pointing to create()', async () => {
-    const mock = new MockFetch().on('POST', SYNC_PRICE, priced(0.024));
-    const client = makeClient(mock);
-    await expect(client.transcription.transcribeSyncPrice({ duration_seconds: 61 })).rejects.toThrow(
-      /up to 60 s.*transcription\.create\(\)/,
-    );
-    expect(mock.calls).toHaveLength(0);
-    await client.transcription.transcribeSyncPrice({ duration_seconds: SYNC_TRANSCRIPTION_MAX_SECONDS });
-    expect(mock.calls).toHaveLength(1);
   });
 
   it('requires exactly one of source_file and duration_seconds', async () => {

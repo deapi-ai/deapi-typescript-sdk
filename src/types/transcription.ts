@@ -26,7 +26,7 @@ export interface TranscribeParams extends WebhookParams {
 export type SyncTimestampLevel = 'segment' | 'word';
 
 /**
- * Result of a fast (synchronous) transcription of short audio, up to 60 s
+ * Result of a fast (synchronous) transcription of a short audio clip
  * (`POST /audio/transcriptions/sync`), returned in the HTTP response itself (no job). Wire field names, as the API sends them.
  *
  * `ts_level` and `segments` are `null` unless timestamps were requested. With `ts_level: "segment"`

@@ -1,6 +1,6 @@
 /**
- * Fast transcription of SHORT audio only: up to 60 seconds and 16 MiB per file. For voice notes,
- * commands and short clips; for anything longer use the regular transcription,
+ * Fast transcription for short audio clips: voice notes, commands, short clips. For anything
+ * longer use the regular transcription,
  * client.transcription.create() (examples/transcription.ts). The transcript comes back in the HTTP
  * response (no job, no polling).
  *
@@ -15,7 +15,7 @@ import { DeapiClient, ValidationError, fileFromPath, isSyncTranscriptionUnavaila
 
 const filePath = process.argv[2];
 if (!filePath) {
-  console.error('Usage: npx tsx examples/transcription_sync.ts <audio file, up to 60 s>');
+  console.error('Usage: npx tsx examples/transcription_sync.ts <short audio clip>');
   process.exit(1);
 }
 
@@ -48,7 +48,7 @@ try {
     const transcript = await client.transcription.getTranscript(await job.wait());
     console.log(transcript.text);
   } else if (err instanceof ValidationError && err.errors.source_file) {
-    // e.g. longer than 60 s, unreadable or unsupported file; the message points to create()
+    // e.g. too long (the API's message states the limit), unreadable or unsupported file
     console.error(`File rejected: ${err.message}`);
   } else {
     throw err;
