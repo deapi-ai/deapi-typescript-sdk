@@ -11,6 +11,9 @@ with Python SDK 0.6.1 (deAPI API v2).
 
 ### Added
 
+- `jobPrice(result)`: the final cost of a finished job (`{ amount, is_estimated }`). Text-to-music
+  is billed by the generated length, so its `composePrice()` quote (for the requested `duration`)
+  is an upper bound; the docs now say so.
 - `ModelRetiredError` (HTTP 410, code `model_retired`): a request that names a retired model fails
   with the server's message, `retiredAt` and `replacement` (the model to use instead, or `null`).
 - `client.chat`: LLM chat through deAPI's OpenAI-compatible API (`oaiBaseUrl`, default

@@ -168,6 +168,10 @@ export class Audio {
    * Unset `format`, `inference_steps` and `guidance_scale` are taken from the model's
    * `info.defaults` (one catalogue request per client, cached; disable with
    * `fillModelDefaults: false`); `seed` defaults to -1 (random).
+   *
+   * Billing follows the generated length: the requested `duration` is charged up front, and if the
+   * model ends the track early the difference is credited when the job completes. The final amount
+   * is the finished job's `price` (`jobPrice(await job.wait())`) and the `job.completed` webhook's.
    */
   async compose(params: ComposeParams, options: RequestCallOptions = {}): Promise<Job> {
     const url = this.http.resolveEndpoint('txt2music');
@@ -179,6 +183,9 @@ export class Audio {
 
   /**
    * Calculate the price of a music generation job (only model, duration and steps affect the price).
+   *
+   * The quote is for the requested `duration`, the most the job will cost: music is billed by the
+   * generated length, so the final charge (`jobPrice()` of the finished job) can be lower.
    *
    * Unset `inference_steps` is taken from the model's `info.defaults` (one catalogue request per
    * client, cached; disable with `fillModelDefaults: false`).

@@ -141,6 +141,7 @@ export type { KeyCreateParams, KeyUpdateParams } from './resources/keys.js';
 export { JobStatus, InferenceType } from './types/enums.js';
 export {
   parseBalance,
+  jobPrice,
   parseJobResult,
   parseJobStatusEvent,
   parseModelInfo,
@@ -149,6 +150,7 @@ export {
 } from './types/common.js';
 export type {
   Balance,
+  JobCost,
   JobResult,
   JobStatusEvent,
   JobSubmission,

@@ -240,6 +240,11 @@ const job = await client.audio.compose({
 `composePrice()`: `model`, `duration`, and optionally `inference_steps`, `guidance_scale`,
 `caption`, `lyrics`, `bpm`, `keyscale`, `timesignature`, `vocal_language`.
 
+Music is billed by the **generated** length: the requested `duration` is charged up front, and when
+the model ends the track early the difference is credited as the job completes. So the
+`composePrice()` quote is the most the job costs; the final amount is `jobPrice(result)` of the
+finished job (and the `price` of the `job.completed` webhook).
+
 ---
 
 ## Resource: video
@@ -902,7 +907,7 @@ interface JobResult {
   retryable?: boolean | null;
   refunded?: boolean | null;
   failed_at?: string | null;
-  price?: Record<string, unknown> | number | null; // actual cost, e.g. { amount: 0.01, is_estimated: false }
+  price?: Record<string, unknown> | number | null; // cost once terminal, e.g. { amount: 0.01, is_estimated: false }; read with jobPrice()
   metadata?: Record<string, unknown> | null;
   prompt_boosted?: boolean | null;
   prompt_boost?: PromptBoost | null;
@@ -941,6 +946,11 @@ interface WebSocketConfig {              // GET /websocket
 interface ModelsResponse { data: ModelInfo[]; links; meta } // meta.current_page, last_page, per_page, total
 interface EnhancePromptResult { prompt: string; negative_prompt?: string | null }
 ```
+
+`jobPrice(result)` normalizes `JobResult.price` to `{ amount, is_estimated }` (`is_estimated` is
+`null` when the API does not say), or `undefined` while the job runs. It is the amount to account
+with: price quotes are made before the job runs, and some jobs are billed by what they produced
+(text-to-music by the generated length); a refunded job reports 0.
 
 Every response type also has an index signature: fields the SDK does not know yet are kept.
 

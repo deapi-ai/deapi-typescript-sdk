@@ -315,7 +315,8 @@ await client.audio.synthesize({
   ref_text: 'The original text spoken in the reference.',
 });
 
-// Text-to-music, optionally with a style reference clip
+// Text-to-music, optionally with a style reference clip. Billed by the generated length: the
+// quote (composePrice) is for the requested duration; the final cost is jobPrice(result).
 await client.audio.compose({
   caption: 'upbeat electronic track with synth leads',
   model: 'AceStep_1_5_XL_Turbo_INT8',
