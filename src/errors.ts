@@ -124,21 +124,29 @@ export interface RateLimitErrorOptions extends DeapiErrorOptions {
   limitType?: string;
 }
 
+/** Marks errors from the fast transcription methods that mean "not available for this account". */
+const SYNC_UNAVAILABLE = Symbol.for('deapi.syncTranscriptionUnavailable');
+
 /**
- * True when `err` says synchronous transcription is not available to this account: a 404 from
- * `transcribeSync()` / `transcribeSyncPrice()`, or a 422 whose `errors.model` says the model is not
- * available. Synchronous transcription is in limited availability; accounts without access get a
- * 404 or a 422 on `model`. Fall back to the async `transcription.create()` in that case.
+ * Flag `err` as "fast (synchronous) transcription is not available for this account".
+ * @internal
+ */
+export function markSyncTranscriptionUnavailable<T extends DeapiError>(err: T): T {
+  Object.defineProperty(err, SYNC_UNAVAILABLE, { value: true, enumerable: false });
+  return err;
+}
+
+/**
+ * True when an error thrown by `transcribeSync()` / `transcribeSyncPrice()` means fast
+ * (synchronous) transcription is not available for this account: a 404, or a 422 on `model`.
+ * Synchronous transcription is in limited availability; accounts without access get a 404 or a
+ * 422 on `model`. Fall back to the async `transcription.create()` in that case.
  *
  * The error itself stays a {@link NotFoundError} / {@link ValidationError}, so existing handlers
- * keep working. Use this only on errors from the synchronous transcription methods (any 404 matches).
+ * keep working. Errors from other methods never match.
  */
 export function isSyncTranscriptionUnavailable(err: unknown): boolean {
-  if (err instanceof NotFoundError) return true;
-  if (err instanceof ValidationError && !(err instanceof InsufficientBalanceError)) {
-    return (err.errors.model ?? []).some((m) => /not available/i.test(m));
-  }
-  return false;
+  return err instanceof DeapiError && (err as unknown as Record<symbol, unknown>)[SYNC_UNAVAILABLE] === true;
 }
 
 /** 429 — Rate limited. `retryAfter` is in **seconds**, as sent by the server. */

@@ -11,11 +11,12 @@ with Python SDK 0.6.1 (deAPI API v2).
 
 ### Added
 
-- `client.transcription.transcribeSync()` and `transcribeSyncPrice()`: synchronous transcription of
-  short audio files (up to 60 seconds), with the transcript, detected language, duration, price
-  and optional segment or word timestamps in the response (`SyncTranscription`). Synchronous
-  transcription is in limited availability; accounts without access get a 404 or a 422 on `model`,
-  which `isSyncTranscriptionUnavailable(err)` recognises.
+- `client.transcription.transcribeSync()` and `transcribeSyncPrice()`: fast transcription of short
+  audio only (up to 60 seconds and 16 MiB per file), with the transcript, detected language,
+  duration, price and optional segment or word timestamps in the response (`SyncTranscription`).
+  Longer audio goes to the regular `create()`; files over 16 MiB are refused before upload.
+  Synchronous transcription is in limited availability; accounts without access get a 404 or a 422
+  on `model`, which `isSyncTranscriptionUnavailable(err)` recognises.
 - `DeapiClient` with `apiKey`, `baseUrl`, `timeout`, `maxRetries`, `apiVersion`,
   `fillModelDefaults`, `maxRetryAfter`, `fetch`, `defaultHeaders` and `logger` options, read from
   the same `DEAPI_*` environment variables as the Python SDK. All durations are milliseconds.

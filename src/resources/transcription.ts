@@ -1,5 +1,11 @@
 import { downloadText } from '../download.js';
-import { normalizeFile, type FileInput } from '../files.js';
+import {
+  InsufficientBalanceError,
+  NotFoundError,
+  ValidationError,
+  markSyncTranscriptionUnavailable,
+} from '../errors.js';
+import { normalizeFile, type FileInput, type NormalizedFile } from '../files.js';
 import type { FormValue, HttpClient, RequestCallOptions, RequestOptions } from '../http.js';
 import { dropNone, formBool, webhookFields } from '../payload.js';
 import { jobFromResponse, type Job } from '../polling.js';
@@ -39,15 +45,24 @@ export interface TranscriptionPriceParams {
   duration_seconds?: number | undefined;
 }
 
-/** Default (and currently the only) model of synchronous transcription. */
+/** Default (and currently the only) model of fast (synchronous) transcription. */
 export const SYNC_TRANSCRIPTION_MODEL = 'FluidSpeechPro';
+
+/** Longest audio fast (synchronous) transcription accepts, in seconds. */
+export const SYNC_TRANSCRIPTION_MAX_SECONDS = 60;
+
+/** Largest file fast (synchronous) transcription accepts, in bytes (16 MiB). */
+export const SYNC_TRANSCRIPTION_MAX_BYTES = 16 * 1024 * 1024;
+
+const ASYNC_HINT = 'For longer audio use client.transcription.create() (regular transcription).';
 
 /** Parameters of {@link Transcription.transcribeSync}. */
 export interface TranscribeSyncParams {
   /**
-   * Audio file to upload: up to 60 seconds and 16 MiB. AAC, MP3, MP4/M4A, OGG, WAV, WebM and FLAC
-   * are accepted (also WebM/MP4 video containers, e.g. browser voice notes). URLs are not accepted:
-   * use {@link Transcription.create} for those and for longer audio.
+   * Short audio file, **up to 60 seconds and 16 MiB** (a larger file is refused before upload).
+   * AAC, MP3, MP4/M4A, OGG, WAV, WebM and FLAC are accepted (also WebM/MP4 video containers, e.g.
+   * browser voice notes). URLs are not accepted: use {@link Transcription.create} for those and for
+   * longer audio.
    */
   source_file: FileInput;
   /** Defaults to {@link SYNC_TRANSCRIPTION_MODEL}. */
@@ -62,8 +77,9 @@ export interface TranscribeSyncParams {
 export interface TranscribeSyncPriceParams {
   /** Defaults to {@link SYNC_TRANSCRIPTION_MODEL}. */
   model?: string | undefined;
+  /** Short audio file, up to 60 seconds and 16 MiB. */
   source_file?: FileInput | undefined;
-  /** Audio length in seconds (wire format), to quote without uploading the file. */
+  /** Audio length in seconds (wire format, up to 60), to quote without uploading the file. */
   duration_seconds?: number | undefined;
 }
 
@@ -132,9 +148,22 @@ function buildCreate(params: TranscriptionParams): PostOptions {
   return { json: { source_url: params.source_url, ...fields } };
 }
 
+/** Normalize a fast-transcription file and refuse one over the size limit before uploading it. */
+function syncFile(file: FileInput): NormalizedFile {
+  const normalized = normalizeFile(file, 'source_file');
+  if (normalized.blob.size > SYNC_TRANSCRIPTION_MAX_BYTES) {
+    const mib = (normalized.blob.size / (1024 * 1024)).toFixed(1);
+    throw new Error(
+      `source_file is ${mib} MiB; fast transcription takes short audio only ` +
+        `(up to ${SYNC_TRANSCRIPTION_MAX_SECONDS} s and 16 MiB). ${ASYNC_HINT}`,
+    );
+  }
+  return normalized;
+}
+
 function buildSync(params: TranscribeSyncParams): PostOptions {
   if (isSet((params as { source_url?: unknown }).source_url)) {
-    throw new Error("Synchronous transcription takes 'source_file' only; use create() for 'source_url'.");
+    throw new Error("Fast transcription takes 'source_file' only; use create() for 'source_url'.");
   }
   if (!isSet(params.source_file)) throw new Error("'source_file' is required.");
   let includeTs = params.include_ts;
@@ -144,7 +173,7 @@ function buildSync(params: TranscribeSyncParams): PostOptions {
     include_ts: includeTs,
     ts_level: params.ts_level,
   });
-  return { data: form(fields), files: [['source_file', normalizeFile(params.source_file, 'source_file')]] };
+  return { data: form(fields), files: [['source_file', syncFile(params.source_file)]] };
 }
 
 /** The sync price endpoint takes multipart only, so the body is multipart even without a file. */
@@ -153,14 +182,40 @@ function buildSyncPrice(params: TranscribeSyncPriceParams): PostOptions {
   const hasDuration = isSet(params.duration_seconds);
   if (hasFile && hasDuration) throw new Error("Provide either 'source_file' or 'duration_seconds', not both.");
   if (!hasFile && !hasDuration) throw new Error("Either 'source_file' or 'duration_seconds' is required.");
+  if (hasDuration && (params.duration_seconds as number) > SYNC_TRANSCRIPTION_MAX_SECONDS) {
+    throw new Error(
+      `duration_seconds is ${params.duration_seconds}; fast transcription takes short audio only ` +
+        `(up to ${SYNC_TRANSCRIPTION_MAX_SECONDS} s). ${ASYNC_HINT}`,
+    );
+  }
   const fields = dropNone({
     model: params.model ?? SYNC_TRANSCRIPTION_MODEL,
     duration_seconds: params.duration_seconds,
   });
   return {
     data: form(fields),
-    files: hasFile ? [['source_file', normalizeFile(params.source_file as FileInput, 'source_file')]] : [],
+    files: hasFile ? [['source_file', syncFile(params.source_file as FileInput)]] : [],
   };
+}
+
+/**
+ * Make fast-transcription API errors self-explanatory: flag "not available for this account" (a
+ * 404, or a 422 on `model`) for {@link isSyncTranscriptionUnavailable}, and point a rejected file
+ * (too long, too large) to the regular transcription. The error keeps its class.
+ */
+function syncError(err: unknown): unknown {
+  if (err instanceof NotFoundError) {
+    markSyncTranscriptionUnavailable(err);
+    err.message = `${err.message} (fast transcription is not available for this account; use client.transcription.create())`;
+  } else if (err instanceof ValidationError && !(err instanceof InsufficientBalanceError)) {
+    if (err.errors.model) {
+      markSyncTranscriptionUnavailable(err);
+      err.message = `${err.message} (fast transcription is not available for this account; use client.transcription.create())`;
+    } else if (err.errors.source_file) {
+      err.message = `${err.message} Fast transcription takes short audio only (up to ${SYNC_TRANSCRIPTION_MAX_SECONDS} s and 16 MiB). ${ASYNC_HINT}`;
+    }
+  }
+  return err;
 }
 
 function buildPrice(params: TranscriptionPriceParams): PostOptions {
@@ -212,8 +267,8 @@ function formatHint(outputFormat: string | null | undefined, altFormat: string |
 }
 
 /**
- * Transcription resource: one endpoint for audio and video, URL or file, plus synchronous
- * transcription of short audio files ({@link Transcription.transcribeSync}).
+ * Transcription resource: one endpoint for audio and video, URL or file, plus fast transcription
+ * of short audio (up to 60 s and 16 MiB, {@link Transcription.transcribeSync}).
  *
  * The result of a finished job is either a JSON document or plain text, depending on the model;
  * {@link Transcription.getTranscript} returns both as a {@link Transcript}.
@@ -257,9 +312,13 @@ export class Transcription {
   }
 
   /**
-   * Transcribe a short audio file synchronously: the transcript comes back in this HTTP response
-   * (no job, no polling, no webhook). Use it for clips up to 60 seconds when you need the text right
-   * away (voice notes, commands); use {@link Transcription.create} for longer audio or URLs.
+   * Fast transcription of SHORT audio only: **up to 60 seconds and 16 MiB per file.** For voice
+   * notes, commands and short clips; for anything longer use the regular transcription,
+   * {@link Transcription.create} (also for URLs).
+   *
+   * The transcript comes back in this HTTP response (no job, no polling, no webhook). A file over
+   * 16 MiB is refused before upload; a clip over 60 s comes back as a `ValidationError` whose message
+   * points to `create()`.
    *
    * Synchronous transcription is in limited availability; accounts without access get a 404 or a
    * 422 on `model` (recognise them with `isSyncTranscriptionUnavailable(err)`). The model detects the
@@ -276,20 +335,31 @@ export class Transcription {
    */
   async transcribeSync(params: TranscribeSyncParams, options: RequestCallOptions = {}): Promise<SyncTranscription> {
     const body = buildSync(params);
-    const resp = await this.http.post(this.http.resolveEndpoint('transcribe_sync'), { ...body, ...options });
+    let resp: unknown;
+    try {
+      resp = await this.http.post(this.http.resolveEndpoint('transcribe_sync'), { ...body, ...options });
+    } catch (err) {
+      throw syncError(err);
+    }
     return parseSyncTranscription(unwrapData(resp));
   }
 
   /**
-   * Calculate the price of a synchronous transcription (free; billed per second of audio). Pass
-   * either the `source_file` you will transcribe or its `duration_seconds`, not both.
+   * Price of a fast transcription of SHORT audio (up to 60 seconds and 16 MiB); free to call, billed
+   * per second of audio. Pass either the `source_file` you will transcribe or its
+   * `duration_seconds` (up to 60), not both. For longer audio quote {@link Transcription.createPrice}.
    */
   async transcribeSyncPrice(
     params: TranscribeSyncPriceParams,
     options: RequestCallOptions = {},
   ): Promise<PriceResult> {
     const body = buildSyncPrice(params);
-    const resp = await this.http.post(this.http.resolveEndpoint('transcribe_sync_price'), { ...body, ...options });
+    let resp: unknown;
+    try {
+      resp = await this.http.post(this.http.resolveEndpoint('transcribe_sync_price'), { ...body, ...options });
+    } catch (err) {
+      throw syncError(err);
+    }
     return parsePriceResult(unwrapData(resp));
   }
 

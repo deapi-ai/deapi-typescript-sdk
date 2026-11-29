@@ -1,7 +1,8 @@
 /**
- * Synchronous transcription of a short audio file: the transcript comes back in the HTTP response
- * (no job, no polling). For clips up to 60 seconds, e.g. voice notes or spoken commands; use
- * client.transcription.create() (examples/transcription.ts) for longer audio or URLs.
+ * Fast transcription of SHORT audio only: up to 60 seconds and 16 MiB per file. For voice notes,
+ * commands and short clips; for anything longer use the regular transcription,
+ * client.transcription.create() (examples/transcription.ts). The transcript comes back in the HTTP
+ * response (no job, no polling).
  *
  * Synchronous transcription is in limited availability; accounts without access get a 404 or a
  * 422 on `model`. This example then falls back to the async endpoint.
@@ -38,7 +39,7 @@ try {
   }
 } catch (err) {
   if (isSyncTranscriptionUnavailable(err)) {
-    console.log('Synchronous transcription is not available for this account; using the async endpoint.');
+    console.log('Fast transcription is not available for this account; using the regular transcription.');
     const job = await client.transcription.create({
       source_file: audio,
       model: 'WhisperLargeV3Ct2',
@@ -47,8 +48,8 @@ try {
     const transcript = await client.transcription.getTranscript(await job.wait());
     console.log(transcript.text);
   } else if (err instanceof ValidationError && err.errors.source_file) {
-    // e.g. longer than 60 s, unreadable or unsupported file
-    console.error(`File rejected: ${err.errors.source_file.join(' ')}`);
+    // e.g. longer than 60 s, unreadable or unsupported file; the message points to create()
+    console.error(`File rejected: ${err.message}`);
   } else {
     throw err;
   }

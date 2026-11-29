@@ -3,6 +3,8 @@ import {
   InsufficientBalanceError,
   NotFoundError,
   RateLimitError,
+  SYNC_TRANSCRIPTION_MAX_BYTES,
+  SYNC_TRANSCRIPTION_MAX_SECONDS,
   SYNC_TRANSCRIPTION_MODEL,
   ServerError,
   ValidationError,
@@ -144,7 +146,26 @@ describe('transcription.transcribeSync', () => {
     const err = await client.transcription.transcribeSync({ source_file: BYTES('a') }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ValidationError);
     expect((err as ValidationError).errors.source_file?.[0]).toMatch(/up to 60 s/);
+    expect((err as Error).message).toMatch(/^The audio is too long\. .*short audio only.*transcription\.create\(\)/);
     expect(isSyncTranscriptionUnavailable(err)).toBe(false);
+  });
+
+  it('refuses a file over 16 MiB before uploading it, pointing to create()', async () => {
+    const mock = new MockFetch();
+    const client = makeClient(mock);
+    const big = new Uint8Array(SYNC_TRANSCRIPTION_MAX_BYTES + 1);
+    const err = await client.transcription.transcribeSync({ source_file: big }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toMatch(/16\.0 MiB.*up to 60 s and 16 MiB.*transcription\.create\(\)/);
+    await expect(client.transcription.transcribeSyncPrice({ source_file: big })).rejects.toThrow(/16 MiB/);
+    expect(mock.calls).toHaveLength(0);
+  });
+
+  it('accepts a file of exactly 16 MiB', async () => {
+    const mock = new MockFetch().on('POST', SYNC, { json: { data: PLAIN } });
+    const client = makeClient(mock);
+    await client.transcription.transcribeSync({ source_file: new Uint8Array(SYNC_TRANSCRIPTION_MAX_BYTES) });
+    expect(mock.calls).toHaveLength(1);
   });
 
   it('recognises "not available" as a 404', async () => {
@@ -153,6 +174,7 @@ describe('transcription.transcribeSync', () => {
     const err = await client.transcription.transcribeSync({ source_file: BYTES('a') }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(NotFoundError);
     expect(isSyncTranscriptionUnavailable(err)).toBe(true);
+    expect((err as Error).message).toMatch(/not available for this account; use client\.transcription\.create\(\)/);
     expect(mock.calls).toHaveLength(1);
   });
 
@@ -164,12 +186,22 @@ describe('transcription.transcribeSync', () => {
     expect(isSyncTranscriptionUnavailable(err)).toBe(true);
   });
 
-  it('does not treat other model errors, balance errors or other failures as unavailable', async () => {
-    const invalidModel = new ValidationError('The selected model is invalid.', {
-      errors: { model: ['The selected model is invalid.'] },
-    });
-    expect(isSyncTranscriptionUnavailable(invalidModel)).toBe(false);
+  it('only flags errors thrown by the fast transcription methods', async () => {
+    // A 404 or a 422 on model from any other method, or built by hand, is not flagged.
+    expect(isSyncTranscriptionUnavailable(new NotFoundError('Not Found', { statusCode: 404 }))).toBe(false);
+    expect(
+      isSyncTranscriptionUnavailable(new ValidationError('x', { errors: { model: ['This model is not available.'] } })),
+    ).toBe(false);
+    const mock = new MockFetch().on('POST', 'audio/transcriptions', { status: 404, json: { message: 'Not Found' } });
+    const client = makeClient(mock);
+    const err = await client.transcription
+      .create({ model: 'm', source_url: 'https://example.com/a.mp3' })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(NotFoundError);
+    expect(isSyncTranscriptionUnavailable(err)).toBe(false);
+  });
 
+  it('does not treat balance errors or other failures as unavailable', async () => {
     const mock = new MockFetch().on('POST', SYNC, {
       status: 422,
       json: { message: 'Not enough balance.', errors: { balance: ['Not enough balance.'] } },
@@ -238,6 +270,17 @@ describe('transcription.transcribeSyncPrice', () => {
     const [file] = formValues(mock.last.form, 'source_file') as File[];
     expect(file!.name).toBe('clip.wav');
     expect(await file!.text()).toBe('wav');
+  });
+
+  it('refuses a duration over 60 s before any request, pointing to create()', async () => {
+    const mock = new MockFetch().on('POST', SYNC_PRICE, priced(0.024));
+    const client = makeClient(mock);
+    await expect(client.transcription.transcribeSyncPrice({ duration_seconds: 61 })).rejects.toThrow(
+      /up to 60 s.*transcription\.create\(\)/,
+    );
+    expect(mock.calls).toHaveLength(0);
+    await client.transcription.transcribeSyncPrice({ duration_seconds: SYNC_TRANSCRIPTION_MAX_SECONDS });
+    expect(mock.calls).toHaveLength(1);
   });
 
   it('requires exactly one of source_file and duration_seconds', async () => {
