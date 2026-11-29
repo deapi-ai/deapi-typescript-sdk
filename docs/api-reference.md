@@ -1134,12 +1134,12 @@ interface WebhookEventData {     // unknown extra fields are kept
   completed_at?: string | null;        // job.completed
   result_url?: string | null;          // job.completed
   processing_time_ms?: number | null;  // job.completed
-  price?: JobPrice | null;             // job.completed, job.failed (on failure: read jobs.status for the final amount)
+  price?: JobPrice | null;             // job.completed (may be an estimate), job.failed (final; 0 when refunded)
   failed_at?: string | null;           // job.failed
   error_code?: string | null;          // job.failed: WORKER_TIMEOUT | WORKER_ERROR | PROCESSING_ERROR
   error_reason?: string | null;        // job.failed: open list, e.g. SOURCE_PRIVATE, TIMEOUT
   retryable?: boolean | null;          // job.failed: resubmitting the same request could succeed
-  refunded?: boolean | null;           // job.failed: the upfront charge was returned
+  refunded?: boolean | null;           // job.failed: the upfront charge was returned (final: refunds precede job.failed)
 }
 ```
 

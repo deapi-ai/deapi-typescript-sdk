@@ -756,6 +756,7 @@ app.post('/webhooks/deapi', express.raw({ type: 'application/json' }), (req, res
   } else if (event.event === 'job.failed') {
     const d = event.data;
     console.log(`Job ${d.job_request_id} failed: ${d.error_code} / ${d.error_reason}, retryable=${d.retryable}`);
+    console.log(`refunded=${d.refunded}, charged ${d.price?.amount}`); // final on job.failed
   }
   res.json({ ok: true });
 });
@@ -796,8 +797,8 @@ export async function POST(request: Request) {
   `PROCESSING_FAILED`), `retryable` and `refunded`. Failed jobs are reliably announced only by
   webhook (and the job status endpoint), not over the real-time WebSocket.
 - `job.completed` and `job.failed` carry `price` (`amount`, `is_estimated`). On completion it may
-  still be an estimate; for a failed job's final amount and refund state read
-  `client.jobs.status(requestId)`.
+  still be an estimate. A failed job is refunded (when it is refundable) before `job.failed` is
+  sent, so that event's `refunded` and `price` (0 when refunded) are final; no status call needed.
 
 See [`examples/webhook_server.ts`](examples/webhook_server.ts) for a dependency-free `node:http` server.
 

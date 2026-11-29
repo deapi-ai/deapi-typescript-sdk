@@ -11,6 +11,8 @@ with Python SDK 0.6.1 (deAPI API v2).
 
 ### Added
 
+- Webhook docs and types: a failed job is refunded before `job.failed` is sent, so that event's
+  `refunded` and `price` are final (no job status call needed).
 - `jobPrice(result)`: the final cost of a finished job (`{ amount, is_estimated }`). Text-to-music
   is billed by the generated length, so its `composePrice()` quote (for the requested `duration`)
   is an upper bound; the docs now say so.
