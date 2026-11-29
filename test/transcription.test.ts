@@ -126,8 +126,8 @@ describe('transcription.create', () => {
   it('omits unset fields', async () => {
     const mock = new MockFetch().on('POST', 'audio/transcriptions', submitted());
     const client = makeClient(mock);
-    await client.transcription.create({ model: 'WhisperLargeV3', source_url: 'https://example.com/a.mp3' });
-    expect(mock.last.json).toEqual({ source_url: 'https://example.com/a.mp3', model: 'WhisperLargeV3' });
+    await client.transcription.create({ model: 'WhisperLargeV3Ct2', source_url: 'https://example.com/a.mp3' });
+    expect(mock.last.json).toEqual({ source_url: 'https://example.com/a.mp3', model: 'WhisperLargeV3Ct2' });
   });
 
   it('keeps an explicit include_ts: false', async () => {

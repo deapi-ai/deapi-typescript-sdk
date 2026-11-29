@@ -341,8 +341,8 @@ for (const seg of transcript.segments) {
 
 **Two transcript formats.** Models whose card has `info.limits.output_format: "json"` (for example
 `WhisperLargeV3Ct2`) always return a JSON document (`text`, `language`, `segments` with
-`start`/`end`/`speaker`/`words`). Models with `output_format: null` (for example `WhisperLargeV3`)
-return plain text with timestamps inline. `client.transcription.getTranscript(result)` (or
+`start`/`end`/`speaker`/`words`). Models with `output_format: null` return plain text with
+timestamps inline. `client.transcription.getTranscript(result)` (or
 `parseTranscript(raw)`) handles both and returns a `Transcript` whose `format` is `"json"` or
 `"text"` (`segments` is empty for text). Result URLs are downloaded without your API key.
 
@@ -1062,7 +1062,7 @@ The [`examples/`](examples/) directory contains runnable scripts (see
 |------|-------------|
 | [`basic_image.ts`](examples/basic_image.ts) | Image generation, transformation, upscale, background removal |
 | [`async_batch.ts`](examples/async_batch.ts) | Concurrent job submission with `Promise.all` |
-| [`transcription.ts`](examples/transcription.ts) | Transcription with JSON and plain-text transcripts |
+| [`transcription.ts`](examples/transcription.ts) | Transcription from a URL or a file, structured transcripts, price quotes |
 | [`tts_and_audio.ts`](examples/tts_and_audio.ts) | Text-to-speech and music generation |
 | [`video_generation.ts`](examples/video_generation.ts) | Text-to-video, image-to-video, audio-to-video, upscale |
 | [`realtime_status.ts`](examples/realtime_status.ts) | Live job progress over WebSocket |

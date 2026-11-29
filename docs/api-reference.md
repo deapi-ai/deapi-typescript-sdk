@@ -404,7 +404,7 @@ Uses the inline `result` if present, otherwise downloads `result_url` with a pla
 | `info.limits.output_format` | Example model | Result |
 |-----------------------------|---------------|--------|
 | `"json"` | `WhisperLargeV3Ct2` | Always a JSON document: `text`, `language`, `segments` (`start`, `end`, `speaker`, `words`) |
-| `null` | `WhisperLargeV3` | Plain text; timestamps inline (`[0:50 - 1:49] ...`) when requested |
+| `null` | — | Plain text; timestamps inline (`[0:50 - 1:49] ...`) when requested |
 
 `parseTranscript(raw, { outputFormat? })` does the parsing without a client and never throws (`raw`
 is the result string or an already-decoded object).
