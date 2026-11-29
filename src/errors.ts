@@ -145,16 +145,33 @@ export interface RateLimitErrorOptions extends DeapiErrorOptions {
   limitType?: string;
 }
 
-/** Marks errors from the fast transcription methods that mean "not available for this account". */
-const SYNC_UNAVAILABLE = Symbol.for('deapi.syncTranscriptionUnavailable');
+/** Marks errors that mean "this limited-availability feature is not available for this account". */
+const FEATURE_UNAVAILABLE = Symbol.for('deapi.featureUnavailable');
+
+/** Limited-availability features whose "not available for this account" errors are flagged. */
+export type LimitedFeature = 'sync_transcription' | 'web';
 
 /**
- * Flag `err` as "fast (synchronous) transcription is not available for this account".
+ * Flag `err` as "`feature` is not available for this account".
  * @internal
  */
-export function markSyncTranscriptionUnavailable<T extends DeapiError>(err: T): T {
-  Object.defineProperty(err, SYNC_UNAVAILABLE, { value: true, enumerable: false });
+export function markFeatureUnavailable<T extends DeapiError>(err: T, feature: LimitedFeature): T {
+  Object.defineProperty(err, FEATURE_UNAVAILABLE, { value: feature, enumerable: false, configurable: true });
   return err;
+}
+
+function unavailableFeature(err: unknown): unknown {
+  return err instanceof DeapiError ? (err as unknown as Record<symbol, unknown>)[FEATURE_UNAVAILABLE] : undefined;
+}
+
+/**
+ * True when an error thrown by `client.web` (search, contents or their price quotes) means web
+ * search is not available for this account (a 404). Web search is in limited availability;
+ * accounts without access get a 404. The error stays a {@link NotFoundError}; errors from other
+ * methods never match.
+ */
+export function isWebUnavailable(err: unknown): boolean {
+  return unavailableFeature(err) === 'web';
 }
 
 /**
@@ -167,7 +184,7 @@ export function markSyncTranscriptionUnavailable<T extends DeapiError>(err: T): 
  * keep working. Errors from other methods never match.
  */
 export function isSyncTranscriptionUnavailable(err: unknown): boolean {
-  return err instanceof DeapiError && (err as unknown as Record<symbol, unknown>)[SYNC_UNAVAILABLE] === true;
+  return unavailableFeature(err) === 'sync_transcription';
 }
 
 /** 429 — Rate limited. `retryAfter` is in **seconds**, as sent by the server. */

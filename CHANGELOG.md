@@ -11,6 +11,9 @@ with Python SDK 0.6.1 (deAPI API v2).
 
 ### Added
 
+- `client.web`: web search (`search()`, `searchPrice()`) and page contents (`contents()`,
+  `contentsPrice()`), synchronous with typed results (`WebResult`, `WebPage`) and the USD `cost`.
+  Web search is in limited availability; accounts without access get a 404. `isWebUnavailable(err)` recognises that 404.
 - Webhook docs and types: a failed job is refunded before `job.failed` is sent, so that event's
   `refunded` and `price` are final (no job status call needed).
 - `jobPrice(result)`: the final cost of a finished job (`{ amount, is_estimated }`). Text-to-music

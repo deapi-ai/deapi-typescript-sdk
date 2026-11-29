@@ -14,6 +14,7 @@ Install: `npm install @deapi/sdk`.
 - [Resource: video](#resource-video)
 - [Resource: transcription](#resource-transcription)
 - [Resource: chat](#resource-chat)
+- [Resource: web](#resource-web)
 - [Resource: embeddings](#resource-embeddings)
 - [Resource: ocr](#resource-ocr)
 - [Resource: prompts](#resource-prompts)
@@ -83,7 +84,7 @@ account and key-management endpoints.
 | `client.http` | `HttpClient` | Low-level HTTP layer, see [Low-level HTTP](#low-level-http) |
 | `client.chat` | `Chat` | LLM chat on the OpenAI-compatible API, see [Resource: chat](#resource-chat) |
 
-**Resources:** `images`, `audio`, `video`, `transcription`, `chat`, `embeddings`, `ocr`,
+**Resources:** `images`, `audio`, `video`, `transcription`, `chat`, `web`, `embeddings`, `ocr`,
 `prompts`, `models`, `jobs`, `account` and `keys`.
 
 ### Model-card defaults
@@ -561,6 +562,75 @@ models are listed there too, without it). Each has `id`, `context_length`,
 strings).
 
 The official `openai` package also works against `https://oai.deapi.ai/v1` with a deAPI key.
+
+## Resource: web
+
+Web search and page contents. Synchronous: results are in the response, with no job, polling or
+webhook. Web search is in limited availability; accounts without access get a 404. The responses (and the price quotes) are bare JSON, without a `data` wrapper.
+
+### `search()` / `searchPrice()`
+
+```ts
+const result: WebResult = await client.web.search({
+  query: string,                       // natural language
+  goal?: string,                       // what the results are for (ranking only)
+  mode?: 'balanced' | 'quick',         // API default "balanced"; quick: no summary, no freshness_hours
+  limit?: number,                      // API default 10
+  only_domains?: string[],             // bare hostnames
+  skip_domains?: string[],
+  published_after?: string | Date,     // ISO 8601 (a Date is sent as toISOString())
+  published_before?: string | Date,
+  country?: string,                    // ISO 3166-1 alpha-2: a ranking preference, not a filter
+  include?: {
+    text?: boolean | { max_length?: number },
+    excerpts?: boolean | { query?: string },
+    summary?: boolean | { query?: string },   // balanced only, billed per result
+    freshness_hours?: number,                  // 0 = fetch live; balanced only
+  },
+}, options?: RequestCallOptions);
+
+const quote: PriceResult = await client.web.searchPrice(sameParams);
+```
+
+The price depends on `mode`, `limit` and `summary`.
+
+### `contents()` / `contentsPrice()`
+
+```ts
+const result: WebResult = await client.web.contents({
+  urls: string[],                      // http(s), no duplicates; results keep this order
+  text?: boolean | { max_length?: number },
+  excerpts?: boolean | { query?: string },
+  summary?: boolean | { query?: string },
+  freshness_hours?: number,            // 0 = fetch live
+}, options?: RequestCallOptions);
+```
+
+At least one of `text`, `excerpts`, `summary` is required (checked before the request). Each result
+has a `status` (`ok`, `not_found`, `target_error`, `timeout`, `blocked`, `unsupported_url`,
+`unknown`); pages that are not `ok` carry only `url` and `status` and are not charged. The
+`contentsPrice()` quote assumes every page can be read, so `cost` can be lower, never higher.
+
+```ts
+interface WebResult {
+  request_id: string;                  // for your usage report and support; nothing to poll
+  cost: number;                        // USD charged (0 when not charged)
+  results: WebPage[];
+}
+interface WebPage {                     // fields a page does not have are left out, not null
+  url: string;
+  status?: string;                     // always set by contents()
+  title?: string; published_at?: string; author?: string; image?: string; favicon?: string;
+  text?: string; excerpts?: string[]; summary?: string;
+}
+```
+
+Errors: 404 means web search is not available for the account (`isWebUnavailable(err)` returns
+`true`; the error stays a `NotFoundError`). 422 `ValidationError` (`code`: `content_rejected`,
+`insufficient_balance`, or a field error), 429 `RateLimitError` (`code`: `concurrency_limited`
+when too many web calls run at once), 503 `ServerError` with `code` `capacity` (retry after
+`Retry-After`), `timeout`, `unavailable` or `upstream_error`. A call that fails is not charged. A
+429 is retried like any request; a 5xx or a timeout is not (a timed-out call may have completed).
 
 ## Resource: embeddings
 
@@ -1049,6 +1119,9 @@ created or charged, and the message is the server's. Any other 410 is a plain `D
 
 `KeyLimitExceededError` (402) is the **key's** spend limit; `InsufficientBalanceError` (422) means
 the **account** has no credit. They need different fixes (raise the key's limit vs. top up).
+
+`isWebUnavailable(err)` tells whether an error from `client.web` means web search is not available
+for the account (a 404). Errors from other methods never match.
 
 `isSyncTranscriptionUnavailable(err)` tells whether an error from `transcribeSync()` /
 `transcribeSyncPrice()` means fast (synchronous) transcription is not available for the account

@@ -38,6 +38,11 @@ export const ENDPOINTS = {
   // Synchronous transcription (short audio file, transcript in the response; limited availability)
   transcribe_sync: 'audio/transcriptions/sync',
   transcribe_sync_price: 'audio/transcriptions/sync/price',
+  // Web search and page contents (synchronous; limited availability)
+  web_search: 'web/search',
+  web_search_price: 'web/search/price',
+  web_contents: 'web/contents',
+  web_contents_price: 'web/contents/price',
   // Embeddings
   txt2embedding: 'embeddings',
   txt2embedding_price: 'embeddings/price',

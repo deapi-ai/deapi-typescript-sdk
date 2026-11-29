@@ -43,6 +43,7 @@ with JavaScript idioms where they differ (see [Differences from the Python SDK](
 - **Audio**: text-to-speech (with voice cloning), text-to-music (with a style reference)
 - **Transcription**: URLs and file uploads, plain-text or structured JSON transcripts; fast transcription of short audio clips
 - **Chat (LLMs)**: OpenAI-compatible chat completions with streaming, reasoning and per-request cost
+- **Web search and page contents**: ranked results with page text, excerpts and summaries, in one synchronous call
 - **Embeddings, OCR, prompt enhancement**
 - **Account and keys**: balance, usage, payments, API-key management (ADMIN keys)
 - **Job polling**: `await job.wait()` with exponential backoff, resumable after a timeout
@@ -436,6 +437,38 @@ cap.
 
 The official `openai` package works too, with `baseURL: 'https://oai.deapi.ai/v1'` and your deAPI
 key as `apiKey`; `usage.cost` and `reasoning_content` are then untyped extra fields.
+
+### Web search and page contents
+
+Synchronous: the results are in the response (no job, no polling). Web search is in limited availability; accounts without access get a 404.
+
+```ts
+import { isWebUnavailable } from '@deapi/sdk';
+
+const found = await client.web.search({
+  query: 'open-source text-to-image models',
+  mode: 'balanced',                    // or 'quick' (faster, cheaper; no summary)
+  limit: 5,
+  only_domains: ['huggingface.co'],    // optional filters: skip_domains, published_after/_before, country
+  include: { text: { max_length: 2000 }, excerpts: true, summary: { query: 'What is new?' } },
+});
+console.log(found.cost);               // USD charged
+for (const page of found.results) console.log(page.url, page.title, page.summary);
+
+// Read known pages; each result has a status, and pages that are not 'ok' are not charged
+const pages = await client.web.contents({ urls: ['https://example.com'], text: true, excerpts: { query: 'pricing' } });
+
+// Free quotes with the same bodies
+await client.web.searchPrice({ query: 'q', mode: 'quick' });
+await client.web.contentsPrice({ urls: ['https://example.com'], text: true });
+```
+
+Fields a page does not provide are left out of its result (check for presence, not `null`).
+`web.contents()` needs at least one of `text`, `excerpts` or `summary`. Errors use the usual
+classes and codes: 422 `content_rejected`, 429 `concurrency_limited`, 503 `capacity` / `timeout` /
+`unavailable` / `upstream_error` (a failed call is not charged). `isWebUnavailable(err)` recognises
+the 404 of an account without access. See the [deAPI docs](https://docs.deapi.ai) for prices and
+limits.
 
 ### Embeddings and OCR
 
@@ -1163,6 +1196,7 @@ The [`examples/`](examples/) directory contains runnable scripts (see
 | [`basic_image.ts`](examples/basic_image.ts) | Image generation, transformation, upscale, background removal |
 | [`async_batch.ts`](examples/async_batch.ts) | Concurrent job submission with `Promise.all` |
 | [`chat.ts`](examples/chat.ts) | Chat models and prices, a chat completion and a streamed one with their cost |
+| [`web_search.ts`](examples/web_search.ts) | Web search with excerpts, then the first result's text, with quotes and costs |
 | [`transcription.ts`](examples/transcription.ts) | Transcription from a URL or a file, structured transcripts, price quotes |
 | [`transcription_sync.ts`](examples/transcription_sync.ts) | Fast transcription of a short audio clip, with a fallback to the regular transcription |
 | [`tts_and_audio.ts`](examples/tts_and_audio.ts) | Text-to-speech and music generation |

@@ -114,6 +114,17 @@ export type {
 } from './types/chat.js';
 export { readSse } from './sse.js';
 export type { SseEvent } from './sse.js';
+export { Web } from './resources/web.js';
+export type { WebSearchParams, WebContentsParams } from './resources/web.js';
+export { parseWebResult } from './types/web.js';
+export type {
+  WebTextOption,
+  WebQueryOption,
+  WebContentOptions,
+  WebPageStatus,
+  WebPage,
+  WebResult,
+} from './types/web.js';
 export { Embeddings } from './resources/embeddings.js';
 export type { EmbeddingParams, EmbeddingPriceParams } from './resources/embeddings.js';
 export { OCR } from './resources/ocr.js';
@@ -221,4 +232,5 @@ export {
   ServerError,
   ValidationError,
   isSyncTranscriptionUnavailable,
+  isWebUnavailable,
 } from './errors.js';

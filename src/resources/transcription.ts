@@ -3,7 +3,7 @@ import {
   InsufficientBalanceError,
   NotFoundError,
   ValidationError,
-  markSyncTranscriptionUnavailable,
+  markFeatureUnavailable,
 } from '../errors.js';
 import { normalizeFile, type FileInput } from '../files.js';
 import type { FormValue, HttpClient, RequestCallOptions, RequestOptions } from '../http.js';
@@ -185,11 +185,11 @@ function buildSyncPrice(params: TranscribeSyncPriceParams): PostOptions {
  */
 function syncError(err: unknown): unknown {
   if (err instanceof NotFoundError) {
-    markSyncTranscriptionUnavailable(err);
+    markFeatureUnavailable(err, 'sync_transcription');
     err.message = `${err.message} ${UNAVAILABLE_HINT}`;
   } else if (err instanceof ValidationError && !(err instanceof InsufficientBalanceError)) {
     if (err.errors.model) {
-      markSyncTranscriptionUnavailable(err);
+      markFeatureUnavailable(err, 'sync_transcription');
       err.message = `${err.message} ${UNAVAILABLE_HINT}`;
     } else if (err.errors.source_file) {
       err.message = `${err.message} ${LONGER_AUDIO_HINT}`;

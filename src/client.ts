@@ -22,6 +22,7 @@ import { OCR } from './resources/ocr.js';
 import { Prompts } from './resources/prompts.js';
 import { Transcription } from './resources/transcription.js';
 import { Video } from './resources/video.js';
+import { Web } from './resources/web.js';
 import { parseBalance, type Balance } from './types/common.js';
 import type { WebSocketConfig } from './types/websocket.js';
 import { asyncDisposeSymbol, unwrapData } from './utils.js';
@@ -59,6 +60,8 @@ export class DeapiClient {
   readonly keys: KeysResource;
   /** LLM chat through deAPI's OpenAI-compatible API (`oaiBaseUrl`, same API key). */
   readonly chat: Chat;
+  /** Web search and page contents (synchronous; limited availability). */
+  readonly web: Web;
 
   private readonly realtimeSessions = new Set<Realtime>();
   /** The options this client was created with, minus `apiKey` (for {@link withOptions}). */
@@ -86,6 +89,7 @@ export class DeapiClient {
     this.account = new AccountResource(this.http);
     this.keys = new KeysResource(this.http);
     this.chat = new Chat(this.http);
+    this.web = new Web(this.http);
   }
 
   /**
