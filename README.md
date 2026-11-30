@@ -199,7 +199,9 @@ Parameters that depend on the model (`width`, `height`, `steps`, `frames`, `fps`
 `speed`, `format`, `sample_rate`, `inference_steps`, `guidance_scale`, ...) are optional. When you
 leave one unset, the SDK fills it from the model's `info.defaults` in `GET /models` (one catalogue
 request per client, then cached), and `seed` defaults to `-1` (random). Explicit values always win.
-Disable with `new DeapiClient({ fillModelDefaults: false })` or `DEAPI_FILL_MODEL_DEFAULTS=0`; the
+A price quote is filled exactly like its job. An image edit keeps the size of its source image
+(`width` / `height` are sent only when you set them), and a text-to-speech `voice` is one the
+requested `lang` offers (none when it offers none, so the API answers). Disable with `new DeapiClient({ fillModelDefaults: false })` or `DEAPI_FILL_MODEL_DEFAULTS=0`; the
 API then applies its own defaults.
 
 ## Usage

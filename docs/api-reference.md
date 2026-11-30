@@ -92,7 +92,11 @@ account and key-management endpoints.
 Parameters that depend on the model (`width`, `height`, `steps`, `frames`, `fps`, `seed`, `lang`,
 `speed`, `format`, `sample_rate`, `inference_steps`, `guidance_scale`, ...) are optional. When one
 is unset, the SDK fills it from the model's `info.defaults` in `GET /models` (one catalogue request
-per client, cached) and `seed` defaults to `-1` (random). Explicit values always win. Disable with
+per client, cached) and `seed` defaults to `-1` (random). Explicit values always win. A price
+quote is filled exactly like its job. An image edit (`transform()`) keeps the size of its source
+image: `width` / `height` are sent only when set. A text-to-speech `voice` is taken from the
+model's voices for the requested `lang` (the card's default voice when that language offers it,
+else its first voice, else none, so the API answers). Disable with
 `new DeapiClient({ fillModelDefaults: false })` or `DEAPI_FILL_MODEL_DEFAULTS=0`; the API then
 applies its own defaults. If the catalogue cannot be fetched, the SDK logs a warning through
 `logger` and sends what you set.
@@ -173,7 +177,9 @@ const job = await client.images.transform({
 });
 ```
 
-The per-model maximum number of sources is `max_input_images` on the model card.
+The per-model maximum number of sources is `max_input_images` on the model card. Without `width` /
+`height` the output keeps the size of the (first) source image; only models whose card has
+`supports_custom_output_size` accept another size.
 `transformPrice()` takes the same parameters (pass the same `image` / `images`: some models price
 by input size).
 
@@ -238,7 +244,7 @@ const job = await client.audio.compose({
 });
 ```
 
-`composePrice()`: `model`, `duration`, and optionally `inference_steps`, `guidance_scale`,
+`composePrice()`: `model`, `duration`, and optionally `inference_steps`, `guidance_scale`, `format`,
 `caption`, `lyrics`, `bpm`, `keyscale`, `timesignature`, `vocal_language`.
 
 Music is billed by the **generated** length: the requested `duration` is charged up front, and when

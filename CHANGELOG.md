@@ -47,7 +47,9 @@ with Python SDK 0.6.1 (deAPI API v2).
   `ocr`, `prompts` (enhance), `models` (list, listAll, get), `jobs`, `account` and `keys`, plus
   `client.balance()`. Every job method has a `...Price` counterpart.
 - Model-card defaults: unset model-dependent parameters are filled from the model catalogue
-  (`fillModelDefaults`, `DEAPI_FILL_MODEL_DEFAULTS=0` disables).
+  (`fillModelDefaults`, `DEAPI_FILL_MODEL_DEFAULTS=0` disables). Every price quote is filled like
+  its job; an image edit keeps the size of its source image (no `width` / `height` unless set);
+  a text-to-speech `voice` is one the requested `lang` offers.
 - `Job.wait()` with exponential backoff, `onStatus` and `AbortSignal` support; `JobTimeoutError`
   carries the `requestId` to resume with `client.jobs.get(requestId).wait()`.
 - Real-time job status over WebSocket (`client.realtime()`), using the global `WebSocket` or an

@@ -1,4 +1,4 @@
-import { IMAGE_KEYS, fillPayload } from '../cards.js';
+import { IMAGE_EDIT_KEYS, IMAGE_KEYS, fillPayload } from '../cards.js';
 import { normalizeFile, normalizeFiles, type FileInput, type NormalizedFile } from '../files.js';
 import type { FormValue, HttpClient, RequestCallOptions } from '../http.js';
 import { dropNone, formBool, webhookFields, type WebhookParams } from '../payload.js';
@@ -55,9 +55,15 @@ export interface ImageTransformPriceParams {
   images?: FileInput[] | null | undefined;
   negative_prompt?: string | null | undefined;
   loras?: LoraWeight[] | null | undefined;
-  /** Taken from the model card when unset. */
+  /**
+   * Output width. Unset keeps the width of the (first) source image. Only models whose card has
+   * `supports_custom_output_size` accept another size.
+   */
   width?: number | null | undefined;
-  /** Taken from the model card when unset. */
+  /**
+   * Output height. Unset keeps the height of the (first) source image. Only models whose card has
+   * `supports_custom_output_size` accept another size.
+   */
   height?: number | null | undefined;
   guidance?: number | null | undefined;
   /** Model tier such as `"low"` / `"medium"` / `"high"`. */
@@ -254,14 +260,15 @@ export class Images {
    * Pass either `image` (one source) or `images` (several, sent as `images[]`; the per-model maximum
    * is `max_input_images` on the model card), not both.
    *
-   * Unset `width`, `height` and `steps` are taken from the model's `info.defaults` (one catalogue
-   * request per client, cached; disable with `fillModelDefaults: false`); `seed` defaults to -1
-   * (random).
+   * The output keeps the size of the (first) source image unless `width` / `height` are set (models
+   * with `supports_custom_output_size` only). Unset `steps` is taken from the model's
+   * `info.defaults` (one catalogue request per client, cached; disable with
+   * `fillModelDefaults: false`); `seed` defaults to -1 (random).
    */
   async transform(params: ImageTransformParams, options: RequestCallOptions = {}): Promise<Job> {
     const url = this.http.resolveEndpoint('img2img');
     const { data, files } = buildImg2ImgMultipart(params);
-    await fillPayload(this.http, data, IMAGE_KEYS, { seed: true, form: true, signal: options.signal });
+    await fillPayload(this.http, data, IMAGE_EDIT_KEYS, { seed: true, form: true, signal: options.signal });
     const resp = await this.http.post(url, { data, files, ...options });
     return jobFromResponse(this.http, resp);
   }
@@ -272,9 +279,9 @@ export class Images {
    * Some models price by the input size, so pass the same `image` / `images` the job will use.
    * Without a source image the quote is sent as JSON.
    *
-   * Unset `width`, `height` and `steps` are taken from the model's `info.defaults` (one catalogue
-   * request per client, cached; disable with `fillModelDefaults: false`); `seed` defaults to -1
-   * (random).
+   * Filled like {@link Images.transform}: `width` / `height` are sent only when set, unset `steps`
+   * is taken from the model's `info.defaults` (disable with `fillModelDefaults: false`) and `seed`
+   * defaults to -1 (random).
    */
   async transformPrice(params: ImageTransformPriceParams, options: RequestCallOptions = {}): Promise<PriceResult> {
     const url = this.http.resolveEndpoint('img2img_price');
@@ -293,9 +300,9 @@ export class Images {
       quality: params.quality,
     });
     if ('json' in req) {
-      await fillPayload(this.http, req.json, IMAGE_KEYS, { seed: true, form: false, signal: options.signal });
+      await fillPayload(this.http, req.json, IMAGE_EDIT_KEYS, { seed: true, form: false, signal: options.signal });
     } else {
-      await fillPayload(this.http, req.data, IMAGE_KEYS, { seed: true, form: true, signal: options.signal });
+      await fillPayload(this.http, req.data, IMAGE_EDIT_KEYS, { seed: true, form: true, signal: options.signal });
     }
     const resp = await this.http.post(url, { ...req, ...options });
     return parsePriceResult(unwrapData(resp));
