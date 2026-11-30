@@ -13,6 +13,8 @@ Install: `npm install @deapi/sdk`.
 - [Resource: audio](#resource-audio)
 - [Resource: video](#resource-video)
 - [Resource: transcription](#resource-transcription)
+- [Resource: chat](#resource-chat)
+- [Resource: web](#resource-web)
 - [Resource: embeddings](#resource-embeddings)
 - [Resource: ocr](#resource-ocr)
 - [Resource: prompts](#resource-prompts)
@@ -42,6 +44,7 @@ import { DeapiClient } from '@deapi/sdk';
 const client = new DeapiClient({
   apiKey?: string,                 // falls back to DEAPI_API_KEY. Format: sk-dp-<id>-<secret>
   baseUrl?: string,                // falls back to DEAPI_BASE_URL (default "https://api.deapi.ai")
+  oaiBaseUrl?: string,             // OpenAI-compatible API for client.chat; DEAPI_OAI_BASE_URL (default "https://oai.deapi.ai/v1")
   timeout?: number,                // per-request timeout in ms (default 30 000; 0 disables)
   maxRetries?: number,             // retry attempts (default 3), see "Retry policy"
   apiVersion?: string,             // falls back to DEAPI_API_VERSION (only "v2" is accepted, default)
@@ -79,16 +82,21 @@ account and key-management endpoints.
 | `client[Symbol.asyncDispose]()` | `Promise<void>` | `await using client = new DeapiClient()` support |
 | `client.config` | `ClientConfig` | Resolved, frozen configuration (contains the API key: never log it) |
 | `client.http` | `HttpClient` | Low-level HTTP layer, see [Low-level HTTP](#low-level-http) |
+| `client.chat` | `Chat` | LLM chat on the OpenAI-compatible API, see [Resource: chat](#resource-chat) |
 
-**Resources:** `images`, `audio`, `video`, `transcription`, `embeddings`, `ocr`, `prompts`,
-`models`, `jobs`, `account` and `keys`.
+**Resources:** `images`, `audio`, `video`, `transcription`, `chat`, `web`, `embeddings`, `ocr`,
+`prompts`, `models`, `jobs`, `account` and `keys`.
 
 ### Model-card defaults
 
 Parameters that depend on the model (`width`, `height`, `steps`, `frames`, `fps`, `seed`, `lang`,
 `speed`, `format`, `sample_rate`, `inference_steps`, `guidance_scale`, ...) are optional. When one
 is unset, the SDK fills it from the model's `info.defaults` in `GET /models` (one catalogue request
-per client, cached) and `seed` defaults to `-1` (random). Explicit values always win. Disable with
+per client, cached) and `seed` defaults to `-1` (random). Explicit values always win. A price
+quote is filled exactly like its job. An image edit (`transform()`) keeps the size of its source
+image: `width` / `height` are sent only when set. A text-to-speech `voice` is taken from the
+model's voices for the requested `lang` (the card's default voice when that language offers it,
+else its first voice, else none, so the API answers). Disable with
 `new DeapiClient({ fillModelDefaults: false })` or `DEAPI_FILL_MODEL_DEFAULTS=0`; the API then
 applies its own defaults. If the catalogue cannot be fetched, the SDK logs a warning through
 `logger` and sends what you set.
@@ -169,7 +177,9 @@ const job = await client.images.transform({
 });
 ```
 
-The per-model maximum number of sources is `max_input_images` on the model card.
+The per-model maximum number of sources is `max_input_images` on the model card. Without `width` /
+`height` the output keeps the size of the (first) source image; only models whose card has
+`supports_custom_output_size` accept another size.
 `transformPrice()` takes the same parameters (pass the same `image` / `images`: some models price
 by input size).
 
@@ -234,8 +244,13 @@ const job = await client.audio.compose({
 });
 ```
 
-`composePrice()`: `model`, `duration`, and optionally `inference_steps`, `guidance_scale`,
+`composePrice()`: `model`, `duration`, and optionally `inference_steps`, `guidance_scale`, `format`,
 `caption`, `lyrics`, `bpm`, `keyscale`, `timesignature`, `vocal_language`.
+
+Music is billed by the **generated** length: the requested `duration` is charged up front, and when
+the model ends the track early the difference is credited as the job completes. So the
+`composePrice()` quote is the most the job costs; the final amount is `jobPrice(result)` of the
+finished job (and the `price` of the `job.completed` webhook).
 
 ---
 
@@ -387,6 +402,55 @@ const job = await client.transcription.create({
 source). Pass the same `ts_level` / `diarize` / `lang` / `include_metadata` as the job, otherwise
 the quote is lower than the charge.
 
+### `transcribeSync()` / `transcribeSyncPrice()`
+
+Fast transcription for short audio clips; use the regular (async) transcription, `create()`, for
+longer audio. For voice notes, commands and short clips. The API sets the length and size limits
+(see the [deAPI docs](https://docs.deapi.ai)); the SDK does not check them itself.
+
+The transcript is in the HTTP response, with no job, polling or webhook. File uploads only (no
+URLs). The language is detected (no `lang` parameter) and returned as `language`.
+
+```ts
+const result: SyncTranscription = await client.transcription.transcribeSync({
+  source_file: FileInput,              // short clip; AAC, MP3, MP4/M4A, OGG, WAV, WebM, FLAC
+  model?: string,                      // default SYNC_TRANSCRIPTION_MODEL ('FluidSpeechPro')
+  include_ts?: boolean,                // implied by ts_level
+  ts_level?: 'segment' | 'word',       // default 'segment'
+}, options?: RequestCallOptions);
+
+const quote: PriceResult = await client.transcription.transcribeSyncPrice({
+  model?: string,                      // default SYNC_TRANSCRIPTION_MODEL
+  source_file?: FileInput,             // exactly one of source_file / duration_seconds
+  duration_seconds?: number,
+});
+```
+
+```ts
+interface SyncTranscription {
+  request_id: string;
+  transcription: string;
+  duration: number | null;             // seconds of audio (the billing unit)
+  language: string | null;             // detected, e.g. "en"
+  price: number | null;                // USD charged
+  ts_level: string | null;             // null without timestamps
+  segments: TranscriptSegment[] | null; // null without timestamps; words is null at segment level
+}
+```
+
+Errors (the usual classes, see [Errors](#errors)):
+
+| Error | Cause |
+|-------|-------|
+| `ValidationError` with `errors.source_file` | Clip too long (the API's message states the limit), empty, unreadable, wrong type or too large; the message also points to `create()` |
+| `NotFoundError` (404), or `ValidationError` with `errors.model` | Fast transcription is not available for this account |
+| `InsufficientBalanceError` | Account out of credit |
+| `RateLimitError` | Rate limited (shares the transcription limit); 429s are retried |
+
+Synchronous transcription is in limited availability; accounts without access get a 404 or a 422
+on `model`. `isSyncTranscriptionUnavailable(err)` returns `true` for both, so you can fall back to
+`create()`. Like other uploads, the request is not resent after a timeout or a 5xx.
+
 ### `getTranscript()`
 
 ```ts
@@ -404,7 +468,7 @@ Uses the inline `result` if present, otherwise downloads `result_url` with a pla
 | `info.limits.output_format` | Example model | Result |
 |-----------------------------|---------------|--------|
 | `"json"` | `WhisperLargeV3Ct2` | Always a JSON document: `text`, `language`, `segments` (`start`, `end`, `speaker`, `words`) |
-| `null` | `WhisperLargeV3` | Plain text; timestamps inline (`[0:50 - 1:49] ...`) when requested |
+| `null` | — | Plain text; timestamps inline (`[0:50 - 1:49] ...`) when requested |
 
 `parseTranscript(raw, { outputFormat? })` does the parsing without a client and never throws (`raw`
 is the result string or an already-decoded object).
@@ -425,6 +489,154 @@ interface TranscriptWord { word; start; end; speaker; score }
 ```
 
 ---
+
+## Resource: chat
+
+LLM chat on deAPI's OpenAI-compatible API (`config.oaiBaseUrl`, default `https://oai.deapi.ai/v1`),
+authenticated with the same API key. Shapes follow OpenAI Chat Completions; unknown fields are
+kept on responses and sent as given on requests.
+
+### `chat.completions.create()`
+
+```ts
+const completion: ChatCompletion = await client.chat.completions.create({
+  model: string,                       // e.g. "qwen3.8-flash", see chat.models()
+  messages: ChatMessageParam[],        // system | developer | user | assistant | tool
+  max_tokens?: number,
+  max_completion_tokens?: number,
+  temperature?: number,
+  top_p?: number,
+  stop?: string | string[],
+  tools?: ChatFunctionTool[],
+  tool_choice?: 'none' | 'auto' | 'required' | { type: 'function', function: { name } },
+  parallel_tool_calls?: boolean,
+  response_format?: { type: 'text' | 'json_object' } | { type: 'json_schema', json_schema },
+  reasoning_effort?: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max',
+  stream?: false,
+  // ...any other OpenAI parameter
+}, options?: RequestCallOptions);
+
+const stream: ChatCompletionStream = await client.chat.completions.create({ ...params, stream: true });
+```
+
+| Field | Meaning |
+|-------|---------|
+| `choices[i].message.content` | Answer text (`null` with tool calls) |
+| `choices[i].message.reasoning_content` | Reasoning text, when the model returns it |
+| `choices[i].message.reasoning_details` | Opaque reasoning blocks (some models); send them back in the next assistant message |
+| `choices[i].message.tool_calls` | Function calls (`function.arguments` is a JSON string) |
+| `usage.cost` | USD charged |
+
+`ChatCompletionStream` is an async iterable of `ChatCompletionChunk` (`choices[i].delta` with
+`content`, `reasoning_content`, `reasoning_details`, `tool_calls`), readable once. Unless you pass
+`stream_options`, the SDK sends `{ include_usage: true }`, so the last chunk has empty `choices` and
+`usage` (with `cost`). `stream.finalCompletion()` reads the rest and assembles a `ChatCompletion`;
+`stream.abort()` closes the connection, as does leaving the loop early; `stream.response` has the
+headers. An error event inside the stream throws `DeapiError`; a dropped connection throws
+`NetworkError`. The stream uses only `fetch`, `ReadableStream` and `TextDecoder` (every runtime).
+
+`createWithResponse(params)` (non-streaming) resolves to `{ data, response, cost }`, where `cost`
+is the `X-DeAPI-Cost` header as a number (`undefined` when absent).
+
+Timeouts: without a per-call `timeout`, chat waits `max(client timeout, CHAT_MIN_TIMEOUT_MS)`
+(10 minutes); for a stream, that covers the wait for the response headers only.
+
+Retries: chat requests are **never retried automatically**, not even after a 429: the API bills a
+retried completion again (it ignores `Idempotency-Key`). Catch `RateLimitError` and wait
+`err.retryAfter` seconds yourself if you want to retry.
+
+API rules worth knowing (see the [deAPI docs](https://docs.deapi.ai)): `max_tokens` includes
+reasoning tokens (a small cap with reasoning on can return empty content and
+`finish_reason: "length"`); `n` must be 1; `logprobs` is rejected; images are most reliable as
+base64 `data:` URLs; not every model accepts every `reasoning_effort` (400 lists the supported
+ones).
+
+Errors: the OpenAI-shaped body `{"error": {"message", "type", "code"}}` maps to the usual classes
+(401 `AuthenticationError`, 402 `PaymentRequiredError`, 429 `RateLimitError`, 5xx `ServerError`);
+`err.code` is `error.code`, else `error.type`.
+
+### `chat.models()`
+
+```ts
+const models: ChatModel[] = await client.chat.models(options?);
+```
+
+`GET /models` on the OpenAI-compatible API, keeping the chat models (entries with `pricing`; media
+models are listed there too, without it). Each has `id`, `context_length`,
+`top_provider.max_completion_tokens`, `architecture.input_modalities`, `supported_parameters` and
+`pricing` (`prompt`, `completion`, `input_cache_read`, `input_cache_write`: USD per token as decimal
+strings).
+
+The official `openai` package also works against `https://oai.deapi.ai/v1` with a deAPI key.
+
+## Resource: web
+
+Web search and page contents. Synchronous: results are in the response, with no job, polling or
+webhook. Web search is in limited availability; accounts without access get a 404. The responses (and the price quotes) are bare JSON, without a `data` wrapper.
+
+### `search()` / `searchPrice()`
+
+```ts
+const result: WebResult = await client.web.search({
+  query: string,                       // natural language
+  goal?: string,                       // what the results are for (ranking only)
+  mode?: 'balanced' | 'quick',         // API default "balanced"; quick: no summary, no freshness_hours
+  limit?: number,                      // API default 10
+  only_domains?: string[],             // bare hostnames
+  skip_domains?: string[],
+  published_after?: string | Date,     // ISO 8601 (a Date is sent as toISOString())
+  published_before?: string | Date,
+  country?: string,                    // ISO 3166-1 alpha-2: a ranking preference, not a filter
+  include?: {
+    text?: boolean | { max_length?: number },
+    excerpts?: boolean | { query?: string },
+    summary?: boolean | { query?: string },   // balanced only, billed per result
+    freshness_hours?: number,                  // 0 = fetch live; balanced only
+  },
+}, options?: RequestCallOptions);
+
+const quote: PriceResult = await client.web.searchPrice(sameParams);
+```
+
+The price depends on `mode`, `limit` and `summary`.
+
+### `contents()` / `contentsPrice()`
+
+```ts
+const result: WebResult = await client.web.contents({
+  urls: string[],                      // http(s), no duplicates; results keep this order
+  text?: boolean | { max_length?: number },
+  excerpts?: boolean | { query?: string },
+  summary?: boolean | { query?: string },
+  freshness_hours?: number,            // 0 = fetch live
+}, options?: RequestCallOptions);
+```
+
+At least one of `text`, `excerpts`, `summary` is required (checked before the request). Each result
+has a `status` (`ok`, `not_found`, `target_error`, `timeout`, `blocked`, `unsupported_url`,
+`unknown`); pages that are not `ok` carry only `url` and `status` and are not charged. The
+`contentsPrice()` quote assumes every page can be read, so `cost` can be lower, never higher.
+
+```ts
+interface WebResult {
+  request_id: string;                  // for your usage report and support; nothing to poll
+  cost: number;                        // USD charged (0 when not charged)
+  results: WebPage[];
+}
+interface WebPage {                     // fields a page does not have are left out, not null
+  url: string;
+  status?: string;                     // always set by contents()
+  title?: string; published_at?: string; author?: string; image?: string; favicon?: string;
+  text?: string; excerpts?: string[]; summary?: string;
+}
+```
+
+Errors: 404 means web search is not available for the account (`isWebUnavailable(err)` returns
+`true`; the error stays a `NotFoundError`). 422 `ValidationError` (`code`: `content_rejected`,
+`insufficient_balance`, or a field error), 429 `RateLimitError` (`code`: `concurrency_limited`
+when too many web calls run at once), 503 `ServerError` with `code` `capacity` (retry after
+`Retry-After`), `timeout`, `unavailable` or `upstream_error`. A call that fails is not charged. A
+429 is retried like any request; a 5xx or a timeout is not (a timed-out call may have completed).
 
 ## Resource: embeddings
 
@@ -632,8 +844,8 @@ Live job status over one WebSocket connection.
 
 ```ts
 const rt: Realtime = client.realtime(clientId?: string | number, { // or client.realtime({ ... })
-  wsUrl?: string,              // falls back to DEAPI_WS_URL, then discovery
-  appKey?: string,             // falls back to DEAPI_WS_APP_KEY, then discovery
+  wsUrl?: string,              // falls back to DEAPI_WS_URL, then discovery, then the production server (404 only)
+  appKey?: string,             // falls back to DEAPI_WS_APP_KEY, then discovery, then the production app key (404 only)
   connectTimeout?: number,     // ms (default 30 000)
   WebSocket?: WebSocketConstructor, // default globalThis.WebSocket; pass the `ws` package on Node 20
   authUrl?: string,            // falls back to DEAPI_WS_AUTH_URL, then the discovered auth_endpoint, then "{baseUrl}/broadcasting/auth"
@@ -657,6 +869,15 @@ set in the environment. A failed discovery request throws the normal API error (
 `AuthenticationError`) and leaves the session `idle`, so `connect()` can be retried; a malformed
 response, an unsupported `connection.protocol` or an unexpected `event` throws `RealtimeError`.
 A discovered Client ID is redacted from error messages like an explicit one.
+
+**When discovery is not available.** If `GET /websocket` answers **404**, `connect()` does not
+fail: with the production `baseUrl` it uses the
+built-in production WebSocket server and public app key for whatever is missing, and the channel
+`private-client.{clientId}` authorized at `{baseUrl}/broadcasting/auth`. The Client ID has no
+default, so pass `clientId` or set `DEAPI_CLIENT_ID`; without it (or, for a non-production
+`baseUrl`, without `wsUrl` and `appKey`) `connect()` throws `RealtimeError` (`statusCode` 404, the
+`NotFoundError` as `cause`) naming the missing settings, and the session stays `idle`.
+`client.websocketConfig()` itself still throws `NotFoundError` there.
 
 `authUrl` overrides the channel authorization endpoint (it also wins over a discovered
 `auth_endpoint`). It must be an absolute `http://` or `https://` URL (validated when the session is
@@ -771,7 +992,7 @@ interface JobResult {
   retryable?: boolean | null;
   refunded?: boolean | null;
   failed_at?: string | null;
-  price?: Record<string, unknown> | number | null; // actual cost, e.g. { amount: 0.01, is_estimated: false }
+  price?: Record<string, unknown> | number | null; // cost once terminal, e.g. { amount: 0.01, is_estimated: false }; read with jobPrice()
   metadata?: Record<string, unknown> | null;
   prompt_boosted?: boolean | null;
   prompt_boost?: PromptBoost | null;
@@ -811,6 +1032,11 @@ interface ModelsResponse { data: ModelInfo[]; links; meta } // meta.current_page
 interface EnhancePromptResult { prompt: string; negative_prompt?: string | null }
 ```
 
+`jobPrice(result)` normalizes `JobResult.price` to `{ amount, is_estimated }` (`is_estimated` is
+`null` when the API does not say), or `undefined` while the job runs. It is the amount to account
+with: price quotes are made before the job runs, and some jobs are billed by what they produced
+(text-to-music by the generated length); a refunded job reports 0.
+
 Every response type also has an index signature: fields the SDK does not know yet are kept.
 
 Account and key types: `Account`, `AutoTopUp`, `Payment`, `PaymentsPage`, `UsageReport`
@@ -840,6 +1066,7 @@ DeapiError                              // .message  .statusCode  .body  .code  
 │   ├── InsufficientPermissionsError    // 403  insufficient_permissions
 │   └── AccountSuspendedError           // 403  without a code
 ├── NotFoundError                       // 404
+├── ModelRetiredError                   // 410  model_retired; .retiredAt  .replacement (nothing charged)
 ├── PayloadTooLargeError                // 413
 ├── ValidationError                     // 422  .errors
 │   ├── InsufficientBalanceError        // 422  insufficient_balance - the ACCOUNT is out of credit
@@ -874,6 +1101,11 @@ class KeyLimitExceededError extends PaymentRequiredError {
   readonly resetsAt: string | undefined;       // ISO datetime
 }
 
+class ModelRetiredError extends DeapiError {
+  readonly retiredAt: string | undefined;      // "YYYY-MM-DD"
+  readonly replacement: string | null;         // active model to use instead, or null
+}
+
 class RateLimitError extends DeapiError {
   readonly retryAfter: number;                 // seconds (Retry-After header), 0 when absent
   readonly limitType: string;                  // X-RateLimit-Type, e.g. "minute" or "daily"
@@ -897,8 +1129,18 @@ class RealtimeError extends DeapiError {
 authentication failures during the channel authorization surface as the usual
 `AuthenticationError` / `PermissionDeniedError`.
 
+`ModelRetiredError` (410, code `model_retired`): the request named a retired model; nothing was
+created or charged, and the message is the server's. Any other 410 is a plain `DeapiError`.
+
 `KeyLimitExceededError` (402) is the **key's** spend limit; `InsufficientBalanceError` (422) means
 the **account** has no credit. They need different fixes (raise the key's limit vs. top up).
+
+`isWebUnavailable(err)` tells whether an error from `client.web` means web search is not available
+for the account (a 404). Errors from other methods never match.
+
+`isSyncTranscriptionUnavailable(err)` tells whether an error from `transcribeSync()` /
+`transcribeSyncPrice()` means fast (synchronous) transcription is not available for the account
+(a 404, or a 422 on `model`). Errors from other methods never match.
 
 `instanceof` follows the hierarchy: test subclasses first. Catch `PermissionDeniedError` to handle
 every 403 and `ValidationError` to handle every 422.
@@ -980,12 +1222,12 @@ interface WebhookEventData {     // unknown extra fields are kept
   completed_at?: string | null;        // job.completed
   result_url?: string | null;          // job.completed
   processing_time_ms?: number | null;  // job.completed
-  price?: JobPrice | null;             // job.completed, job.failed (on failure: read jobs.status for the final amount)
+  price?: JobPrice | null;             // job.completed (may be an estimate), job.failed (final; 0 when refunded)
   failed_at?: string | null;           // job.failed
   error_code?: string | null;          // job.failed: WORKER_TIMEOUT | WORKER_ERROR | PROCESSING_ERROR
   error_reason?: string | null;        // job.failed: open list, e.g. SOURCE_PRIVATE, TIMEOUT
   retryable?: boolean | null;          // job.failed: resubmitting the same request could succeed
-  refunded?: boolean | null;           // job.failed: the upfront charge was returned
+  refunded?: boolean | null;           // job.failed: the upfront charge was returned (final: refunds precede job.failed)
 }
 ```
 
@@ -1041,11 +1283,12 @@ client.http.request<T>(method, url, options): Promise<T>
 |----------|---------|-------------|
 | `DEAPI_API_KEY` | *(required)* | API key, `sk-dp-<id>-<secret>` |
 | `DEAPI_BASE_URL` | `https://api.deapi.ai` | API base URL |
+| `DEAPI_OAI_BASE_URL` | `https://oai.deapi.ai/v1` | OpenAI-compatible API base URL (`client.chat`) |
 | `DEAPI_API_VERSION` | `v2` | API version (only `v2` is accepted) |
 | `DEAPI_FILL_MODEL_DEFAULTS` | on | `0` / `false` / `no` / `off` stops the SDK filling unset parameters from model-card defaults |
-| `DEAPI_CLIENT_ID` | *(discovered)* | Client ID for `client.realtime()` when `clientId` is not passed |
-| `DEAPI_WS_URL` | *(discovered)* | WebSocket URL override for `client.realtime()` |
-| `DEAPI_WS_APP_KEY` | *(discovered)* | WebSocket app key override for `client.realtime()` |
+| `DEAPI_CLIENT_ID` | *(discovered; required where discovery answers 404)* | Client ID for `client.realtime()` when `clientId` is not passed |
+| `DEAPI_WS_URL` | *(discovered, else the production server)* | WebSocket URL override for `client.realtime()` |
+| `DEAPI_WS_APP_KEY` | *(discovered, else the production app key)* | WebSocket app key override for `client.realtime()` |
 | `DEAPI_WS_AUTH_URL` | *(discovered, else `{baseUrl}/broadcasting/auth`)* | Channel authorization endpoint for `client.realtime()` (receives the API key) |
 
 Unset realtime values are fetched from `GET /websocket` at connect time.

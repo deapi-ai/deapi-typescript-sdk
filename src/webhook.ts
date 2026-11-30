@@ -22,9 +22,9 @@ export interface JobPrice {
  *
  * `job.processing` sets `started_at`; `job.completed` sets `completed_at`, `result_url`,
  * `processing_time_ms` and `price`; `job.failed` sets `failed_at`, `price` and the failure
- * fields. On `job.completed` the price may still be an estimate (`is_estimated`); for the final
- * amount and refund state of a failed job, read the job status endpoint
- * (`client.jobs.status(request_id)`).
+ * fields. On `job.completed` the price may still be an estimate (`is_estimated`). A failed job
+ * that is refunded is refunded before `job.failed` is sent, so that event's `refunded` and `price`
+ * (0 when refunded) are final.
  *
  * `error_reason` is an open list: treat a value you do not recognise as `PROCESSING_FAILED`, and
  * branch on `retryable` to decide whether to resubmit.
@@ -38,7 +38,7 @@ export interface WebhookEventData {
   completed_at?: string | null;
   result_url?: string | null;
   processing_time_ms?: number | null;
-  /** `job.completed` and `job.failed`. */
+  /** `job.completed` and `job.failed` (final on `job.failed`: 0 when refunded). */
   price?: JobPrice | null;
   // Failure details (job.failed only)
   failed_at?: string | null;
@@ -47,6 +47,7 @@ export interface WebhookEventData {
   /** e.g. `SOURCE_PRIVATE`, `TIMEOUT`, `CAPACITY_UNAVAILABLE` (open list). */
   error_reason?: string | null;
   retryable?: boolean | null;
+  /** The charge was returned. Final: refunds happen before `job.failed` is sent. */
   refunded?: boolean | null;
   [key: string]: unknown;
 }

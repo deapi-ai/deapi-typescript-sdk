@@ -13,6 +13,7 @@ import { Realtime, type RealtimeOptions } from './realtime/index.js';
 import { discoveryCache, parseWebSocketConfig } from './realtime/discovery.js';
 import { AccountResource } from './resources/account.js';
 import { Audio } from './resources/audio.js';
+import { Chat } from './resources/chat.js';
 import { Embeddings } from './resources/embeddings.js';
 import { Images } from './resources/images.js';
 import { KeysResource } from './resources/keys.js';
@@ -21,6 +22,7 @@ import { OCR } from './resources/ocr.js';
 import { Prompts } from './resources/prompts.js';
 import { Transcription } from './resources/transcription.js';
 import { Video } from './resources/video.js';
+import { Web } from './resources/web.js';
 import { parseBalance, type Balance } from './types/common.js';
 import type { WebSocketConfig } from './types/websocket.js';
 import { asyncDisposeSymbol, unwrapData } from './utils.js';
@@ -56,6 +58,10 @@ export class DeapiClient {
   readonly jobs: Jobs;
   readonly account: AccountResource;
   readonly keys: KeysResource;
+  /** LLM chat through deAPI's OpenAI-compatible API (`oaiBaseUrl`, same API key). */
+  readonly chat: Chat;
+  /** Web search and page contents (synchronous; limited availability). */
+  readonly web: Web;
 
   private readonly realtimeSessions = new Set<Realtime>();
   /** The options this client was created with, minus `apiKey` (for {@link withOptions}). */
@@ -82,6 +88,8 @@ export class DeapiClient {
     this.jobs = new Jobs(this.http);
     this.account = new AccountResource(this.http);
     this.keys = new KeysResource(this.http);
+    this.chat = new Chat(this.http);
+    this.web = new Web(this.http);
   }
 
   /**
@@ -101,7 +109,12 @@ export class DeapiClient {
    * const job = await client.withOptions({ fetch: recorder.fetch }).images.generate(params);
    */
   withOptions(overrides: ClientOptions = {}): DeapiClient {
-    const merged: ClientOptions = { ...this.options, apiKey: this.config.apiKey, baseUrl: this.config.baseUrl };
+    const merged: ClientOptions = {
+      ...this.options,
+      apiKey: this.config.apiKey,
+      baseUrl: this.config.baseUrl,
+      oaiBaseUrl: this.config.oaiBaseUrl,
+    };
     for (const [key, value] of Object.entries(overrides) as Array<[keyof ClientOptions, unknown]>) {
       if (value !== undefined) (merged as Record<string, unknown>)[key] = value;
     }

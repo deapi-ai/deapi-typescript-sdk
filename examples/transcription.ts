@@ -3,7 +3,7 @@
  *
  * Models whose card has info.limits.output_format === "json" (e.g. WhisperLargeV3Ct2) always
  * return a JSON document (text, language, segments with start/end/speaker/words). Models with
- * output_format === null (e.g. WhisperLargeV3) return plain text with timestamps written inline.
+ * output_format === null return plain text with timestamps written inline.
  * getTranscript() handles both and returns a Transcript.
  *
  * Usage:
@@ -41,9 +41,6 @@ async function show(
 console.log('JSON-format model (segments, optional diarization):');
 await show('WhisperLargeV3Ct2', { ts_level: 'segment', diarize: true, lang: 'en' });
 
-console.log('\nPlain-text model (timestamps inline in the text):');
-await show('WhisperLargeV3');
-
 // --- File upload (pass an audio/video path as the first argument) ---
 
 const filePath = process.argv[2];
@@ -52,7 +49,7 @@ if (filePath) {
   const job = await client.transcription.create({
     source_file: await fileFromPath(filePath), // a bare string is never accepted as a file
     include_ts: false,
-    model: 'WhisperLargeV3',
+    model: 'WhisperLargeV3Ct2',
     return_result_in_response: true,
   });
   const result = await job.wait();
@@ -65,14 +62,14 @@ console.log('\nCalculating transcription price...');
 let price = await client.transcription.createPrice({
   source_url: SOURCE_URL,
   include_ts: true,
-  model: 'WhisperLargeV3',
+  model: 'WhisperLargeV3Ct2',
 });
 console.log(`Cost: $${price.price}`);
 
 // Or estimate by duration (no source needed):
 price = await client.transcription.createPrice({
   include_ts: true,
-  model: 'WhisperLargeV3',
+  model: 'WhisperLargeV3Ct2',
   duration_seconds: 120,
 });
 console.log(`Cost for 2 min audio: $${price.price}`);

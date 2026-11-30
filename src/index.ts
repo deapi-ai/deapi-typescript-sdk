@@ -7,7 +7,7 @@ export { HttpClient, UPLOAD_MIN_BYTES_PER_SEC, normalizeFilePart, parseRetryAfte
 export { DOWNLOAD_STREAM_HEADERS, checkDownloadUrl } from './download.js';
 export type { DownloadResult, DownloadStreamOptions } from './download.js';
 export type { RequestCallOptions, RequestOptions, RequestFiles, FilePart, FileTuple, FormValue, QueryValue } from './http.js';
-export { API_PREFIX, API_VERSION, DEFAULT_BASE_URL, ENDPOINTS } from './constants.js';
+export { API_PREFIX, API_VERSION, DEFAULT_BASE_URL, DEFAULT_OAI_BASE_URL, ENDPOINTS } from './constants.js';
 export type { Operation } from './constants.js';
 export { VERSION } from './version.js';
 
@@ -75,8 +75,56 @@ export type {
 } from './resources/video.js';
 export { Audio } from './resources/audio.js';
 export type { SynthesizeParams, SynthesizePriceParams, ComposeParams, ComposePriceParams } from './resources/audio.js';
-export { Transcription } from './resources/transcription.js';
-export type { TranscriptionParams, TranscriptionPriceParams, GetTranscriptOptions } from './resources/transcription.js';
+export { Transcription, SYNC_TRANSCRIPTION_MODEL } from './resources/transcription.js';
+export type {
+  TranscriptionParams,
+  TranscriptionPriceParams,
+  GetTranscriptOptions,
+  TranscribeSyncParams,
+  TranscribeSyncPriceParams,
+} from './resources/transcription.js';
+export { Chat, ChatCompletions, ChatCompletionStream, CHAT_MIN_TIMEOUT_MS, COST_HEADER } from './resources/chat.js';
+export type {
+  ReasoningEffort,
+  ChatTextPart,
+  ChatImagePart,
+  ChatContentPart,
+  ChatToolCall,
+  ChatSystemMessage,
+  ChatUserMessage,
+  ChatAssistantMessage,
+  ChatToolMessage,
+  ChatMessageParam,
+  ChatFunctionTool,
+  ChatToolChoice,
+  ChatResponseFormat,
+  ChatCompletionCreateParams,
+  ChatCompletionCreateParamsStreaming,
+  ChatCompletionCreateParamsNonStreaming,
+  ChatCompletionUsage,
+  ChatCompletionMessage,
+  ChatCompletionChoice,
+  ChatCompletion,
+  ChatCompletionChunkToolCall,
+  ChatCompletionChunkDelta,
+  ChatCompletionChunkChoice,
+  ChatCompletionChunk,
+  ChatModelPricing,
+  ChatModel,
+} from './types/chat.js';
+export { readSse } from './sse.js';
+export type { SseEvent } from './sse.js';
+export { Web } from './resources/web.js';
+export type { WebSearchParams, WebContentsParams } from './resources/web.js';
+export { parseWebResult } from './types/web.js';
+export type {
+  WebTextOption,
+  WebQueryOption,
+  WebContentOptions,
+  WebPageStatus,
+  WebPage,
+  WebResult,
+} from './types/web.js';
 export { Embeddings } from './resources/embeddings.js';
 export type { EmbeddingParams, EmbeddingPriceParams } from './resources/embeddings.js';
 export { OCR } from './resources/ocr.js';
@@ -104,6 +152,7 @@ export type { KeyCreateParams, KeyUpdateParams } from './resources/keys.js';
 export { JobStatus, InferenceType } from './types/enums.js';
 export {
   parseBalance,
+  jobPrice,
   parseJobResult,
   parseJobStatusEvent,
   parseModelInfo,
@@ -112,6 +161,7 @@ export {
 } from './types/common.js';
 export type {
   Balance,
+  JobCost,
   JobResult,
   JobStatusEvent,
   JobSubmission,
@@ -140,7 +190,13 @@ export type {
   VideoDescription,
 } from './types/video.js';
 export type { Text2AudioParams, Text2MusicParams, TtsMode } from './types/audio.js';
-export type { TranscribeParams, TimestampLevel } from './types/transcription.js';
+export { parseSyncTranscription } from './types/transcription.js';
+export type {
+  TranscribeParams,
+  TimestampLevel,
+  SyncTimestampLevel,
+  SyncTranscription,
+} from './types/transcription.js';
 export { parseAccount, parseAutoTopUp, parsePayment, parsePaymentsPage, parseUsageReport } from './types/account.js';
 export type {
   Account,
@@ -165,6 +221,7 @@ export {
   IpNotAllowedError,
   JobTimeoutError,
   KeyLimitExceededError,
+  ModelRetiredError,
   NetworkError,
   NotFoundError,
   PayloadTooLargeError,
@@ -174,4 +231,6 @@ export {
   RealtimeError,
   ServerError,
   ValidationError,
+  isSyncTranscriptionUnavailable,
+  isWebUnavailable,
 } from './errors.js';

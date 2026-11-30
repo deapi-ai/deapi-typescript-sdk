@@ -2,6 +2,8 @@
 export const API_VERSION = 'v2';
 export const API_PREFIX = '/api/v2';
 export const DEFAULT_BASE_URL = 'https://api.deapi.ai';
+/** Base URL of deAPI's OpenAI-compatible API (chat completions and the model list used by `client.chat`). */
+export const DEFAULT_OAI_BASE_URL = 'https://oai.deapi.ai/v1';
 
 /** Endpoint paths relative to {@link API_PREFIX}, keyed by a stable operation name. */
 export const ENDPOINTS = {
@@ -33,6 +35,14 @@ export const ENDPOINTS = {
   // Transcription (one endpoint for audio and video, URL or file)
   transcribe: 'audio/transcriptions',
   transcribe_price: 'audio/transcriptions/price',
+  // Synchronous transcription (short audio file, transcript in the response; limited availability)
+  transcribe_sync: 'audio/transcriptions/sync',
+  transcribe_sync_price: 'audio/transcriptions/sync/price',
+  // Web search and page contents (synchronous; limited availability)
+  web_search: 'web/search',
+  web_search_price: 'web/search/price',
+  web_contents: 'web/contents',
+  web_contents_price: 'web/contents/price',
   // Embeddings
   txt2embedding: 'embeddings',
   txt2embedding_price: 'embeddings/price',

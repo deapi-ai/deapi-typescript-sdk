@@ -4,7 +4,7 @@ import { MockFetch, formFields, formValues, makeClient, priced, submitted } from
 
 const HOOK = 'https://example.com/hook';
 const SECRET = 's'.repeat(32);
-const MODEL = 'Nanonets_Ocr_S_F16';
+const MODEL = 'LightOnOcr_3_4B_Q8';
 const bytes = (s: string): Uint8Array => new TextEncoder().encode(s);
 const PNG = bytes('fake-png-data');
 

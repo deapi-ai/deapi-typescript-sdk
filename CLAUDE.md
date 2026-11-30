@@ -37,5 +37,6 @@ Never `git push` or `npm publish` unless the user explicitly asks.
 
 Published to npm by `.github/workflows/release.yml` when a GitHub Release `vX.Y.Z` is published
 (npm trusted publishing with provenance). Follow RELEASING.md: bump `package.json` and `src/version.ts`
-together and date the CHANGELOG entry. Prerequisite: `GET /api/v2/websocket` must be live on production
-(`client.realtime()` without explicit settings depends on it; the SDK has no built-in WebSocket defaults).
+together and date the CHANGELOG entry. Where `GET /api/v2/websocket` answers 404, realtime
+then falls back to the built-in production WebSocket server and needs only the Client ID; the endpoint
+is nice to have, not a release blocker.

@@ -27,15 +27,23 @@ export const MISS_COOLDOWN_MS = 30_000;
 
 /** Fillable keys per endpoint family (spec-required card-driven params; names match the card). */
 export const IMAGE_KEYS = ['width', 'height', 'steps'] as const;
+/**
+ * Image edits: no `width` / `height`. Left unset, the output keeps the size of the (first) source
+ * image; a card default would resize it.
+ */
+export const IMAGE_EDIT_KEYS = ['steps'] as const;
 export const VIDEO_KEYS = ['width', 'height', 'frames', 'fps', 'steps'] as const;
 export const TTS_KEYS = ['lang', 'speed', 'format', 'sample_rate'] as const;
 export const MUSIC_KEYS = ['format', 'inference_steps', 'guidance_scale'] as const;
-export const MUSIC_PRICE_KEYS = ['inference_steps'] as const;
+/** The music quote validates the same card-driven fields as the job, so it is filled the same way. */
+export const MUSIC_PRICE_KEYS = MUSIC_KEYS;
 
 /** Request field -> card limit name (`min_X` / `max_X`) where they differ. */
 const LIMIT_NAMES: Record<string, string> = { inference_steps: 'steps', guidance_scale: 'guidance' };
 
 type Card = Record<string, unknown>;
+/** A TTS model's `languages` entry: `{ slug, voices: [{ slug }] }`. */
+type Languages = unknown[];
 type Payload = Record<string, unknown>;
 
 const isUnset = (v: unknown): boolean => v === undefined || v === null;
@@ -51,6 +59,8 @@ export function fillFromCard(payload: Payload, defaults: Record<string, unknown>
 /** slug -> `info` object for one HTTP client, with a TTL and refresh on a slug miss. */
 export class CardCache {
   cards: Map<string, Card> | undefined = undefined;
+  /** slug -> the model's `languages` list (TTS models; top-level on the model, not in `info`). */
+  languages: Map<string, Languages> = new Map();
   fetchedAt = 0;
   retryAt = 0;
   inflight: Promise<void> | undefined = undefined;
@@ -65,8 +75,9 @@ export class CardCache {
     );
   }
 
-  recordSuccess(cards: Map<string, Card>): void {
+  recordSuccess(cards: Map<string, Card>, languages: Map<string, Languages> = new Map()): void {
     this.cards = cards;
+    this.languages = languages;
     this.fetchedAt = this.now();
   }
 
@@ -113,7 +124,12 @@ export function cardCache(http: HttpClient): CardCache {
   return http.cardCache as CardCache;
 }
 
-function ingest(models: unknown, store: Map<string, Card>): void {
+interface Catalogue {
+  cards: Map<string, Card>;
+  languages: Map<string, Languages>;
+}
+
+function ingest(models: unknown, store: Catalogue): void {
   if (!Array.isArray(models)) {
     // An unexpected shape is a failed fetch (logged, retried after the cooldown), not an empty catalogue.
     throw new TypeError('Unexpected model catalogue response: missing data list');
@@ -125,7 +141,8 @@ function ingest(models: unknown, store: Map<string, Card>): void {
     }
     const slug = model.slug;
     if (typeof slug === 'string') {
-      store.set(slug, isPlainObject(model.info) ? model.info : {});
+      store.cards.set(slug, isPlainObject(model.info) ? model.info : {});
+      if (Array.isArray(model.languages)) store.languages.set(slug, model.languages);
     }
   }
 }
@@ -144,8 +161,8 @@ export function hasNextPage(resp: Record<string, unknown>, page: number, pageSiz
   return data.length >= pageSize;
 }
 
-async function fetchCatalogue(http: HttpClient): Promise<Map<string, Card>> {
-  const store = new Map<string, Card>();
+async function fetchCatalogue(http: HttpClient): Promise<Catalogue> {
+  const store: Catalogue = { cards: new Map(), languages: new Map() };
   for (let page = 1; ; page++) {
     const resp = await http.get<Record<string, unknown>>(http.resolveEndpoint('models'), {
       params: { limit: PAGE_SIZE, page },
@@ -164,7 +181,8 @@ async function ensure(http: HttpClient, model: unknown): Promise<CardCache> {
     }
     cache.inflight = (async () => {
       try {
-        cache.recordSuccess(await fetchCatalogue(http));
+        const { cards, languages } = await fetchCatalogue(http);
+        cache.recordSuccess(cards, languages);
       } catch (err) {
         cache.recordFailure(err, http);
       }
@@ -188,10 +206,23 @@ export async function getCard(http: HttpClient, slug: string): Promise<Record<st
   return cache.cards?.get(slug);
 }
 
+/** Voice slugs the model offers for `lang`, or `undefined` when the model lists no languages. */
+function voicesFor(languages: Languages | undefined, lang: unknown): string[] | undefined {
+  if (languages === undefined || languages.length === 0) return undefined;
+  const entry = languages.find((l) => isPlainObject(l) && l.slug === lang);
+  if (!isPlainObject(entry) || !Array.isArray(entry.voices)) return [];
+  return entry.voices.flatMap((v) => (isPlainObject(v) && typeof v.slug === 'string' ? [v.slug] : []));
+}
+
 /**
  * Fill `mode` / `voice` of a TTS request from the model card. The API treats a missing `mode` as
  * `custom_voice` (which then needs `voice`), so a voice-design or voice-clone only model fails
  * unless the mode is named, and a custom-voice model fails without a `voice`.
+ *
+ * The voice must belong to the request's language (the API checks it against that language's
+ * voice list). When the model lists its languages, the card's default voice is used only if the
+ * language offers it, otherwise that language's first voice; a language with no voices (or one the
+ * model does not list) leaves `voice` unset, so the API answers with its own error.
  */
 function fillTtsMode(cache: CardCache, payload: Payload): void {
   const model = payload.model;
@@ -203,8 +234,12 @@ function fillTtsMode(cache: CardCache, payload: Payload): void {
     if (features.supports_voice_design && !features.supports_voice_clone) payload.mode = 'voice_design';
     else if (features.supports_voice_clone && !features.supports_voice_design) payload.mode = 'voice_clone';
   }
-  if ((payload.mode ?? 'custom_voice') === 'custom_voice' && isUnset(payload.voice) && !isUnset(defaults.voice)) {
-    payload.voice = defaults.voice;
+  if ((payload.mode ?? 'custom_voice') !== 'custom_voice' || !isUnset(payload.voice)) return;
+  const voices = voicesFor(cache.languages.get(model), payload.lang);
+  if (voices === undefined) {
+    if (!isUnset(defaults.voice)) payload.voice = defaults.voice;
+  } else if (voices.length > 0) {
+    payload.voice = typeof defaults.voice === 'string' && voices.includes(defaults.voice) ? defaults.voice : voices[0];
   }
 }
 

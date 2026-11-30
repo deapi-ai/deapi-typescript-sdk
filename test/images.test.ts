@@ -568,27 +568,35 @@ describe('images: model-card defaults', () => {
     expect(body).not.toHaveProperty('quality');
   });
 
-  it('multipart values are strings', async () => {
+  it('multipart values are strings; an edit keeps the source size (no width / height filled)', async () => {
     const mock = withModels(new MockFetch()).on('POST', 'images/edits', submitted());
     const client = cardClient(mock);
     await client.images.transform({ prompt: 'x', model: 'Flux1schnell', image: PNG });
     const fields = formFields(mock.last.form);
-    expect(fields).toMatchObject({ width: '768', height: '768', steps: '4', seed: '-1' });
+    expect(fields).toEqual({ prompt: 'x', model: 'Flux1schnell', steps: '4', seed: '-1' });
   });
 
-  it('transformPrice without an image fills the JSON quote', async () => {
+  it('an edit sends width / height only when the caller sets them', async () => {
+    const mock = withModels(new MockFetch()).on('POST', 'images/edits', submitted());
+    const client = cardClient(mock);
+    await client.images.transform({ prompt: 'x', model: 'Flux1schnell', image: PNG, width: 1024 });
+    const fields = formFields(mock.last.form);
+    expect(fields.width).toBe('1024');
+    expect(fields).not.toHaveProperty('height');
+  });
+
+  it('transformPrice without an image fills the JSON quote like the job', async () => {
     const mock = withModels(new MockFetch()).on('POST', 'images/edits/price', priced(0.5));
     const client = cardClient(mock);
     await client.images.transformPrice({ prompt: 'x', model: 'Flux1schnell' });
-    expect(mock.last.json.seed).toBe(-1);
-    expect(mock.last.json.width).toBe(768);
+    expect(mock.last.json).toEqual({ prompt: 'x', model: 'Flux1schnell', steps: 4, seed: -1 });
   });
 
-  it('transformPrice with an image fills the multipart quote', async () => {
+  it('transformPrice with an image fills the multipart quote like the job', async () => {
     const mock = withModels(new MockFetch()).on('POST', 'images/edits/price', priced(0.5));
     const client = cardClient(mock);
     await client.images.transformPrice({ prompt: 'x', model: 'Flux1schnell', image: PNG });
-    expect(formFields(mock.last.form)).toMatchObject({ width: '768', height: '768', steps: '4', seed: '-1' });
+    expect(formFields(mock.last.form)).toEqual({ prompt: 'x', model: 'Flux1schnell', steps: '4', seed: '-1' });
   });
 
   it('no catalogue fetch when every card param is set', async () => {
@@ -694,7 +702,7 @@ describe('images: model-card defaults', () => {
     const gen = mock.callsTo('images/generations', 'POST')[0]!.json;
     expect(gen.seed).toBe(-1);
     expect(gen.steps).toBe(4);
-    expect(formFields(mock.last.form).width).toBe('768');
+    expect(formFields(mock.last.form).steps).toBe('4');
     expect(modelCalls(mock)).toBe(2);
   });
 });

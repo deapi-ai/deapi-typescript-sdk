@@ -98,7 +98,8 @@ const server = createServer(async (req, res) => {
       break;
     case 'job.failed':
       console.log(`Job ${data.job_request_id} failed: ${data.error_code} / ${data.error_reason}`);
-      console.log(`  Retryable: ${data.retryable}, refunded: ${data.refunded}`);
+      // Final: a refundable job is refunded before job.failed is sent.
+      console.log(`  Retryable: ${data.retryable}, refunded: ${data.refunded}, charged: ${data.price?.amount}`);
       break;
     default:
       console.log(`Unhandled event type ${event.event}`);

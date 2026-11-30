@@ -9,7 +9,7 @@
  *
  * Usage:
  *   export DEAPI_API_KEY="sk-dp-<id>-<secret>"
- *   # optional: the "Client ID" shown in your deAPI dashboard (discovered from the API when unset)
+ *   # the "Client ID" shown in your deAPI dashboard (discovered from the API where it can be)
  *   # export DEAPI_CLIENT_ID="your-client-id"
  *   npx tsx examples/realtime_status.ts
  *   npx tsx examples/realtime_status.ts --watch
@@ -22,8 +22,9 @@ function printProgress(event: JobStatusEvent): void {
 }
 
 const client = new DeapiClient({ apiKey: process.env.DEAPI_API_KEY });
-// No settings needed: clientId falls back to DEAPI_CLIENT_ID, then to GET /websocket (asked once at
-// connect time). Servers acting for many users pass it explicitly.
+// clientId falls back to DEAPI_CLIENT_ID, then to GET /websocket (asked once at connect time).
+// Where that endpoint is not available, set DEAPI_CLIENT_ID (the Client ID from your dashboard);
+// the production WebSocket server is built in. Servers acting for many users pass it explicitly.
 const rt = client.realtime();
 
 try {

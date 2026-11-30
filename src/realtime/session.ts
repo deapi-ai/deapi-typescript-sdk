@@ -5,7 +5,8 @@
  */
 
 import { readEnv } from '../config.js';
-import { JobTimeoutError, RealtimeError } from '../errors.js';
+import { DEFAULT_BASE_URL } from '../constants.js';
+import { JobTimeoutError, NotFoundError, RealtimeError } from '../errors.js';
 import type { HttpClient } from '../http.js';
 import { Job } from '../polling.js';
 import type { JobResult, JobStatusEvent } from '../types/common.js';
@@ -273,9 +274,33 @@ export class Realtime {
   }
 
   /**
+   * `GET /websocket` answered 404 (the account or the API does not offer discovery): use the
+   * built-in production server for what is still missing. The Client ID has no default, and a
+   * non-production `baseUrl` gets no built-in server; a {@link RealtimeError} names what to set.
+   */
+  private applyBuiltIn(cause: NotFoundError): void {
+    const production = this.http.config.baseUrl === DEFAULT_BASE_URL;
+    const clientId = this.resolvedClientId;
+    const wsUrl = this.wsUrl ?? (production ? protocol.DEFAULT_WS_URL : undefined);
+    const appKey = this.appKey ?? (production ? protocol.DEFAULT_APP_KEY : undefined);
+    if (!clientId || !wsUrl || !appKey) {
+      const missing = [
+        !clientId && 'clientId (or DEAPI_CLIENT_ID; your Client ID is shown in the deAPI dashboard)',
+        !wsUrl && 'wsUrl (or DEAPI_WS_URL)',
+        !appKey && 'appKey (or DEAPI_WS_APP_KEY)',
+      ].filter(Boolean);
+      throw new RealtimeError(
+        `The API does not provide realtime connection settings (GET /websocket answered 404). Pass ${missing.join(', ')}.`,
+        { statusCode: 404, cause },
+      );
+    }
+    this.finish(clientId, wsUrl, appKey, protocol.channelFor(clientId));
+  }
+
+  /**
    * Fill the missing settings from `GET /websocket`, through the client's shared discovery cache
-   * (one request for concurrent callers; a failure is not cached, so it can be retried). `close()`
-   * stops waiting for it.
+   * (one request for concurrent callers; a failure is not cached, so it can be retried). A 404
+   * falls back to the built-in production server ({@link applyBuiltIn}). `close()` stops waiting.
    */
   private async discover(): Promise<void> {
     const controller = new AbortController();
@@ -286,6 +311,10 @@ export class Realtime {
     } catch (err) {
       if (controller.signal.aborted) {
         throw new RealtimeError('This realtime session was closed; create a new one to connect.');
+      }
+      if (err instanceof NotFoundError) {
+        if (!this.engine.configured) this.applyBuiltIn(err);
+        return;
       }
       throw err;
     } finally {

@@ -30,7 +30,10 @@ export interface JobResult {
   retryable?: boolean | null;
   refunded?: boolean | null;
   failed_at?: string | null;
-  /** Actual cost, e.g. `{ amount: 0.01, is_estimated: false }`. */
+  /**
+   * What the request cost, e.g. `{ amount: 0.01, is_estimated: false }`; present once the job is
+   * terminal. A refunded request reports 0. Read it with {@link jobPrice}.
+   */
   price?: Record<string, unknown> | number | null;
   metadata?: Record<string, unknown> | null;
   prompt_boosted?: boolean | null;
@@ -149,6 +152,35 @@ export function parseJobResult(value: unknown): JobResult {
   if (typeof obj.status !== 'string') throw new TypeError('Invalid job result: missing status');
   const progress = obj.progress === undefined ? 0 : obj.progress === null ? null : (toNumber(obj.progress) ?? null);
   return { ...obj, status: obj.status, progress } as JobResult;
+}
+
+/** The cost of a finished job, normalized from {@link JobResult.price}. */
+export interface JobCost {
+  /** USD charged (0 for a refunded request). */
+  amount: number;
+  /** `true` while the charge is still the submission-time estimate (`null` when not reported). */
+  is_estimated: boolean | null;
+}
+
+/**
+ * The final cost of a job from its status (`job.wait()` / `jobs.status()`): `{ amount,
+ * is_estimated }`, or `undefined` while the job is still running or when the API sent no price.
+ *
+ * Use it rather than the price quote for accounting: some jobs are billed by what they actually
+ * produced (text-to-music is charged for the generated length, which can be shorter than the
+ * requested `duration`), and a refunded job reports 0.
+ */
+export function jobPrice(result: Pick<JobResult, 'price'>): JobCost | undefined {
+  const price = result.price;
+  if (price === undefined || price === null) return undefined;
+  if (typeof price === 'number' || typeof price === 'string') {
+    const amount = toNumber(price);
+    return amount === undefined ? undefined : { amount, is_estimated: null };
+  }
+  if (!isPlainObject(price)) return undefined;
+  const amount = toNumber(price.amount);
+  if (amount === undefined) return undefined;
+  return { amount, is_estimated: typeof price.is_estimated === 'boolean' ? price.is_estimated : null };
 }
 
 export function parseJobStatusEvent(value: unknown): JobStatusEvent {

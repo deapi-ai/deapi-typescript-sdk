@@ -12,7 +12,7 @@ const bytes = (s: string): Uint8Array => new TextEncoder().encode(s);
 
 /** A body every resource parser accepts. */
 const UNIVERSAL = {
-  json: { data: { request_id: 'req-1', price: 1, balance: 1, id: 1, status: 'done', prompt: 'p', negative_prompt: null } },
+  json: { data: { request_id: 'req-1', price: 1, balance: 1, id: 1, status: 'done', prompt: 'p', negative_prompt: null, transcription: 't' } },
 };
 
 /** A fetch that answers after `delayMs` (or fails when its signal aborts first). */
@@ -117,6 +117,8 @@ describe('per-call options (timeout / signal) reach every resource method', () =
     ['video.upscalePrice', (c, o) => c.video.upscalePrice(p({ model: 'm', width: 1, height: 1, duration: 1 }), o)],
     ['transcription.create', (c, o) => c.transcription.create(p({ source_url: 'https://example.com/a', model: 'm' }), o)],
     ['transcription.createPrice', (c, o) => c.transcription.createPrice(p({ model: 'm', duration_seconds: 5 }), o)],
+    ['transcription.transcribeSync', (c, o) => c.transcription.transcribeSync({ source_file: bytes('a') }, o)],
+    ['transcription.transcribeSyncPrice', (c, o) => c.transcription.transcribeSyncPrice({ duration_seconds: 5 }, o)],
     ['embeddings.create', (c, o) => c.embeddings.create({ input: 'x', model: 'm' }, o)],
     ['embeddings.createPrice', (c, o) => c.embeddings.createPrice({ input: 'x', model: 'm' }, o)],
     ['ocr.extract', (c, o) => c.ocr.extract(p({ image: bytes('i'), model: 'm' }), o)],

@@ -1,4 +1,4 @@
-import { API_PREFIX, API_VERSION, DEFAULT_BASE_URL } from './constants.js';
+import { API_PREFIX, API_VERSION, DEFAULT_BASE_URL, DEFAULT_OAI_BASE_URL } from './constants.js';
 import { isBrowserLike } from './runtime.js';
 import { VERSION } from './version.js';
 
@@ -48,6 +48,11 @@ export interface ClientOptions {
   apiKey?: string | undefined;
   /** API origin. Default: `DEAPI_BASE_URL` or `https://api.deapi.ai`. */
   baseUrl?: string | undefined;
+  /**
+   * Base URL of the OpenAI-compatible API used by `client.chat` (same API key).
+   * Default: `DEAPI_OAI_BASE_URL` or `https://oai.deapi.ai/v1`.
+   */
+  oaiBaseUrl?: string | undefined;
   /** Per-request timeout in **milliseconds**. Default: 30 000. */
   timeout?: number | undefined;
   /** Retry attempts for retryable failures. Default: 3. */
@@ -88,6 +93,8 @@ export interface ClientOptions {
 export interface ClientConfig {
   readonly apiKey: string;
   readonly baseUrl: string;
+  /** Base URL of the OpenAI-compatible API (`client.chat`), without a trailing slash. */
+  readonly oaiBaseUrl: string;
   readonly apiPrefix: string;
   readonly timeout: number;
   readonly maxRetries: number;
@@ -142,22 +149,22 @@ function checkNonNegative(name: string, value: number): number {
 }
 
 /** `baseUrl` must be an absolute http(s) URL; throws a clear `Error` otherwise. */
-export function checkBaseUrl(value: string): string {
+export function checkBaseUrl(value: string, name = 'baseUrl', example: string = DEFAULT_BASE_URL): string {
   let url: URL;
   try {
     url = new URL(value);
   } catch {
-    throw new Error(`Invalid baseUrl ${JSON.stringify(value)}: expected an absolute URL such as ${DEFAULT_BASE_URL}`);
+    throw new Error(`Invalid ${name} ${JSON.stringify(value)}: expected an absolute URL such as ${example}`);
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new Error(`Invalid baseUrl ${JSON.stringify(value)}: only http:// and https:// are supported`);
+    throw new Error(`Invalid ${name} ${JSON.stringify(value)}: only http:// and https:// are supported`);
   }
   if (url.username || url.password) {
-    throw new Error('Invalid baseUrl: credentials in the URL are not supported (the API key is sent as a header)');
+    throw new Error(`Invalid ${name}: credentials in the URL are not supported (the API key is sent as a header)`);
   }
   if (url.search || url.hash || /[?#]/.test(value)) {
     throw new Error(
-      `Invalid baseUrl ${JSON.stringify(value)}: it must not contain a query string or fragment ` +
+      `Invalid ${name} ${JSON.stringify(value)}: it must not contain a query string or fragment ` +
         '(endpoint paths are appended to it)',
     );
   }
@@ -202,8 +209,14 @@ export function resolveConfig(options: ClientOptions = {}): ClientConfig {
   const baseUrl = checkBaseUrl(
     (options.baseUrl || readEnv('DEAPI_BASE_URL') || DEFAULT_BASE_URL).trim().replace(/\/+$/, ''),
   );
+  const oaiBaseUrl = checkBaseUrl(
+    (options.oaiBaseUrl || readEnv('DEAPI_OAI_BASE_URL') || DEFAULT_OAI_BASE_URL).trim().replace(/\/+$/, ''),
+    'oaiBaseUrl',
+    DEFAULT_OAI_BASE_URL,
+  );
   const config = {
     baseUrl,
+    oaiBaseUrl,
     apiPrefix: API_PREFIX,
     timeout: checkNonNegative('timeout', options.timeout ?? DEFAULT_TIMEOUT_MS),
     maxRetries: Math.floor(checkNonNegative('maxRetries', options.maxRetries ?? DEFAULT_MAX_RETRIES)),

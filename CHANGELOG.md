@@ -4,13 +4,40 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-11-30
 
 Initial release: a TypeScript / Node.js port of the official deAPI Python SDK, at feature parity
 with Python SDK 0.6.1 (deAPI API v2).
 
 ### Added
 
+- `client.web`: web search (`search()`, `searchPrice()`) and page contents (`contents()`,
+  `contentsPrice()`), synchronous with typed results (`WebResult`, `WebPage`) and the USD `cost`.
+  Web search is in limited availability; accounts without access get a 404. `isWebUnavailable(err)` recognises that 404.
+- Webhook docs and types: a failed job is refunded before `job.failed` is sent, so that event's
+  `refunded` and `price` are final (no job status call needed).
+- `jobPrice(result)`: the final cost of a finished job (`{ amount, is_estimated }`). Text-to-music
+  is billed by the generated length, so its `composePrice()` quote (for the requested `duration`)
+  is an upper bound; the docs now say so.
+- `ModelRetiredError` (HTTP 410, code `model_retired`): a request that names a retired model fails
+  with the server's message, `retiredAt` and `replacement` (the model to use instead, or `null`).
+- `client.chat`: LLM chat through deAPI's OpenAI-compatible API (`oaiBaseUrl`, default
+  `https://oai.deapi.ai/v1`, env `DEAPI_OAI_BASE_URL`; same API key).
+  `chat.completions.create()` returns a typed `ChatCompletion` (with `reasoning_content`,
+  `reasoning_details` and `usage.cost`) or, with `stream: true`, a `ChatCompletionStream` (async
+  iterable of chunks, `finalCompletion()`, `abort()`), which works in every supported runtime.
+  `createWithResponse()` also returns the `X-DeAPI-Cost` header. `chat.models()` lists the chat
+  models with their per-token pricing. OpenAI-shaped error bodies map to the usual error classes. Chat requests are never retried
+  automatically (a retried completion is billed again).
+- `client.http.requestStream()`: a request with the usual retries and error mapping whose response
+  body is left unread for streaming; `retry: false` request option disables automatic retries.
+- `client.transcription.transcribeSync()` and `transcribeSyncPrice()`: fast transcription for
+  short audio clips, with the transcript, detected language, duration, price and optional segment
+  or word timestamps in the response (`SyncTranscription`). Longer audio goes to the regular
+  `create()`; a clip the API rejects as too long gets a pointer to it, and so does a
+  `transcribeSyncPrice()` quote for a file or `duration_seconds` it rejects (to `createPrice()`).
+  Synchronous transcription is in limited availability; accounts without access get a 404 or a 422
+  on `model`, which `isSyncTranscriptionUnavailable(err)` recognises.
 - `DeapiClient` with `apiKey`, `baseUrl`, `timeout`, `maxRetries`, `apiVersion`,
   `fillModelDefaults`, `maxRetryAfter`, `fetch`, `defaultHeaders` and `logger` options, read from
   the same `DEAPI_*` environment variables as the Python SDK. All durations are milliseconds.
@@ -21,7 +48,9 @@ with Python SDK 0.6.1 (deAPI API v2).
   `ocr`, `prompts` (enhance), `models` (list, listAll, get), `jobs`, `account` and `keys`, plus
   `client.balance()`. Every job method has a `...Price` counterpart.
 - Model-card defaults: unset model-dependent parameters are filled from the model catalogue
-  (`fillModelDefaults`, `DEAPI_FILL_MODEL_DEFAULTS=0` disables).
+  (`fillModelDefaults`, `DEAPI_FILL_MODEL_DEFAULTS=0` disables). Every price quote is filled like
+  its job; an image edit keeps the size of its source image (no `width` / `height` unless set);
+  a text-to-speech `voice` is one the requested `lang` offers.
 - `Job.wait()` with exponential backoff, `onStatus` and `AbortSignal` support; `JobTimeoutError`
   carries the `requestId` to resume with `client.jobs.get(requestId).wait()`.
 - Real-time job status over WebSocket (`client.realtime()`), using the global `WebSocket` or an
@@ -31,8 +60,10 @@ with Python SDK 0.6.1 (deAPI API v2).
   still missing (reconnects reuse it; concurrent `connect()` calls share it; `close()` stops
   waiting for it). The client reuses the response for its other sessions for 5 minutes, where the
   Python SDK requests it once per session; a failed request is not cached.
-  There is no hard-coded WebSocket server. `rt.clientId` is `undefined` until `connect()` when it is
-  discovered. A failed discovery request throws the usual API error and leaves the session `idle`
+  Where `GET /websocket` is not available (404), `connect()` falls back to the
+  built-in production WebSocket server and app key and needs only the Client ID (`clientId` or
+  `DEAPI_CLIENT_ID`); without it, a `RealtimeError` names what to set. `rt.clientId` is `undefined`
+  until `connect()` when it is discovered. A failed discovery request throws the usual API error and leaves the session `idle`
   (retryable); an unusable response throws `RealtimeError`. `client.realtime(options)` is accepted
   besides `client.realtime(clientId, options)`.
 - `client.websocketConfig()` returns the account's realtime connection settings (`GET /websocket`,

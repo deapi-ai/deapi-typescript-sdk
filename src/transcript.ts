@@ -6,7 +6,7 @@
  *
  * - `"json"` (e.g. `WhisperLargeV3Ct2`): the transcript is always a JSON document
  *   `{ text, language, ts_level, diarization_available, segments: [...] }`, even with timestamps off.
- * - `null` (e.g. `WhisperLargeV3`): plain text, with timestamps written into the text itself
+ * - `null`: plain text, with timestamps written into the text itself
  *   (`[0:50 - 1:49] ...`) when requested.
  *
  * {@link parseTranscript} turns either into one {@link Transcript} object.

@@ -79,6 +79,27 @@ export class InsufficientPermissionsError extends PermissionDeniedError {}
 /** 404 — Resource not found. */
 export class NotFoundError extends DeapiError {}
 
+export interface ModelRetiredErrorOptions extends DeapiErrorOptions {
+  retiredAt?: string | undefined;
+  replacement?: string | null | undefined;
+}
+
+/**
+ * 410 `model_retired`: the request named a retired model. Nothing was created and nothing was
+ * charged. `replacement` is the active model to use instead (`null` when there is none);
+ * `retiredAt` is the retirement date (`YYYY-MM-DD`). The message is the server's.
+ */
+export class ModelRetiredError extends DeapiError {
+  readonly retiredAt: string | undefined;
+  readonly replacement: string | null;
+
+  constructor(message: string, options: ModelRetiredErrorOptions = {}) {
+    super(message, { statusCode: 410, ...options });
+    this.retiredAt = options.retiredAt;
+    this.replacement = options.replacement ?? null;
+  }
+}
+
 /** 413 — Uploaded payload exceeds the size limit. */
 export class PayloadTooLargeError extends DeapiError {}
 
@@ -122,6 +143,48 @@ export interface RateLimitErrorOptions extends DeapiErrorOptions {
   retryAfter?: number;
   /** Value of the `X-RateLimit-Type` header ('' when absent). */
   limitType?: string;
+}
+
+/** Marks errors that mean "this limited-availability feature is not available for this account". */
+const FEATURE_UNAVAILABLE = Symbol.for('deapi.featureUnavailable');
+
+/** Limited-availability features whose "not available for this account" errors are flagged. */
+export type LimitedFeature = 'sync_transcription' | 'web';
+
+/**
+ * Flag `err` as "`feature` is not available for this account".
+ * @internal
+ */
+export function markFeatureUnavailable<T extends DeapiError>(err: T, feature: LimitedFeature): T {
+  Object.defineProperty(err, FEATURE_UNAVAILABLE, { value: feature, enumerable: false, configurable: true });
+  return err;
+}
+
+function unavailableFeature(err: unknown): unknown {
+  return err instanceof DeapiError ? (err as unknown as Record<symbol, unknown>)[FEATURE_UNAVAILABLE] : undefined;
+}
+
+/**
+ * True when an error thrown by `client.web` (search, contents or their price quotes) means web
+ * search is not available for this account (a 404). Web search is in limited availability;
+ * accounts without access get a 404. The error stays a {@link NotFoundError}; errors from other
+ * methods never match.
+ */
+export function isWebUnavailable(err: unknown): boolean {
+  return unavailableFeature(err) === 'web';
+}
+
+/**
+ * True when an error thrown by `transcribeSync()` / `transcribeSyncPrice()` means fast
+ * (synchronous) transcription is not available for this account: a 404, or a 422 on `model`.
+ * Synchronous transcription is in limited availability; accounts without access get a 404 or a
+ * 422 on `model`. Fall back to the async `transcription.create()` in that case.
+ *
+ * The error itself stays a {@link NotFoundError} / {@link ValidationError}, so existing handlers
+ * keep working. Errors from other methods never match.
+ */
+export function isSyncTranscriptionUnavailable(err: unknown): boolean {
+  return unavailableFeature(err) === 'sync_transcription';
 }
 
 /** 429 — Rate limited. `retryAfter` is in **seconds**, as sent by the server. */

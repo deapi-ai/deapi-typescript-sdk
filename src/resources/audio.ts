@@ -41,6 +41,8 @@ export interface ComposePriceParams {
   duration: number;
   inference_steps?: number | undefined;
   guidance_scale?: number | undefined;
+  /** Output format; does not change the price, but is checked against the model like on the job. */
+  format?: string | undefined;
   caption?: string | undefined;
   lyrics?: string | undefined;
   bpm?: number | undefined;
@@ -123,7 +125,9 @@ export class Audio {
    * Unset `lang`, `format`, `speed` and `sample_rate` are taken from the model's `info.defaults`
    * (one catalogue request per client, cached; disable with `fillModelDefaults: false`). An unset
    * `mode` / `voice` is filled from the card too (voice-design or voice-clone only models get their
-   * mode, custom-voice models their default voice). `ref_audio` makes the request multipart.
+   * mode, custom-voice models a voice of the requested `lang`: the card's default voice when that
+   * language offers it, otherwise the language's first voice, or none when it has no voices).
+   * `ref_audio` makes the request multipart.
    */
   async synthesize(params: SynthesizeParams, options: RequestCallOptions = {}): Promise<Job> {
     const url = this.http.resolveEndpoint('txt2audio');
@@ -136,8 +140,9 @@ export class Audio {
   /**
    * Calculate the price of a TTS job (pass `text` or `count_text`).
    *
-   * Unset `lang`, `format`, `speed` and `sample_rate` are taken from the model's `info.defaults`
-   * (one catalogue request per client, cached; disable with `fillModelDefaults: false`).
+   * Filled like {@link Audio.synthesize}: unset `lang`, `format`, `speed`, `sample_rate`, `mode`
+   * and `voice` are taken from the model card (one catalogue request per client, cached; disable
+   * with `fillModelDefaults: false`).
    */
   async synthesizePrice(params: SynthesizePriceParams, options: RequestCallOptions = {}): Promise<PriceResult> {
     const url = this.http.resolveEndpoint('txt2audio_price');
@@ -168,6 +173,10 @@ export class Audio {
    * Unset `format`, `inference_steps` and `guidance_scale` are taken from the model's
    * `info.defaults` (one catalogue request per client, cached; disable with
    * `fillModelDefaults: false`); `seed` defaults to -1 (random).
+   *
+   * Billing follows the generated length: the requested `duration` is charged up front, and if the
+   * model ends the track early the difference is credited when the job completes. The final amount
+   * is the finished job's `price` (`jobPrice(await job.wait())`) and the `job.completed` webhook's.
    */
   async compose(params: ComposeParams, options: RequestCallOptions = {}): Promise<Job> {
     const url = this.http.resolveEndpoint('txt2music');
@@ -180,8 +189,12 @@ export class Audio {
   /**
    * Calculate the price of a music generation job (only model, duration and steps affect the price).
    *
-   * Unset `inference_steps` is taken from the model's `info.defaults` (one catalogue request per
-   * client, cached; disable with `fillModelDefaults: false`).
+   * The quote is for the requested `duration`, the most the job will cost: music is billed by the
+   * generated length, so the final charge (`jobPrice()` of the finished job) can be lower.
+   *
+   * Filled like {@link Audio.compose}: unset `format`, `inference_steps` and `guidance_scale` are
+   * taken from the model's `info.defaults` (one catalogue request per client, cached; disable with
+   * `fillModelDefaults: false`). The quote takes no `seed`.
    */
   async composePrice(params: ComposePriceParams, options: RequestCallOptions = {}): Promise<PriceResult> {
     const url = this.http.resolveEndpoint('txt2music_price');
@@ -190,6 +203,7 @@ export class Audio {
       duration: params.duration,
       inference_steps: params.inference_steps,
       guidance_scale: params.guidance_scale,
+      format: params.format,
       caption: params.caption,
       lyrics: params.lyrics,
       bpm: params.bpm,
