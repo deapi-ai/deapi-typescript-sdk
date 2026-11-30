@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.2] - 2026-11-30
+
+### Fixed
+
+- The release workflow publishes the packed tarball by an explicit `./` path. npm read
+  `release/<name>.tgz` as a GitHub repository shorthand, so 0.1.1 was tagged but never reached npm.
+  0.1.2 is the first version published from GitHub Actions with provenance; the package itself
+  is unchanged since 0.1.0.
+
 ## [0.1.1] - 2026-11-30
 
 ### Changed
