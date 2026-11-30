@@ -123,4 +123,5 @@ jobs:
           DIST_TAG: ${{ needs.verify.outputs.dist-tag }}
         run: |
           # Publishing the tarball packed (and checked) by the verify job; lifecycle scripts do not run.
-          npm publish release/*.tgz --provenance --access public --tag "$DIST_TAG"
+          # The ./ matters: npm reads a bare `release/x.tgz` as a GitHub owner/repo shorthand.
+          npm publish ./release/*.tgz --provenance --access public --tag "$DIST_TAG"
