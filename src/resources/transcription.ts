@@ -51,6 +51,9 @@ export const SYNC_TRANSCRIPTION_MODEL = 'FluidSpeechPro';
 const LONGER_AUDIO_HINT =
   'Fast transcription is for short audio clips; for longer audio use the regular transcription, ' +
   'client.transcription.create().';
+const LONGER_AUDIO_PRICE_HINT =
+  'Fast transcription is for short audio clips; for longer audio quote the regular transcription, ' +
+  'client.transcription.createPrice().';
 const UNAVAILABLE_HINT =
   '(fast transcription is not available for this account; use the regular transcription, ' +
   'client.transcription.create())';
@@ -180,10 +183,10 @@ function buildSyncPrice(params: TranscribeSyncPriceParams): PostOptions {
 /**
  * Make fast-transcription API errors self-explanatory: flag "not available for this account" (a
  * 404, or a 422 on `model`) for {@link isSyncTranscriptionUnavailable}, and point a rejected file
- * (the API's message states the current limit) to the regular transcription. The error keeps its
- * class and the API's message.
+ * or duration (the API's message states the current limit) to the regular transcription. The error
+ * keeps its class and the API's message.
  */
-function syncError(err: unknown): unknown {
+function syncError(err: unknown, longerHint = LONGER_AUDIO_HINT): unknown {
   if (err instanceof NotFoundError) {
     markFeatureUnavailable(err, 'sync_transcription');
     err.message = `${err.message} ${UNAVAILABLE_HINT}`;
@@ -191,8 +194,8 @@ function syncError(err: unknown): unknown {
     if (err.errors.model) {
       markFeatureUnavailable(err, 'sync_transcription');
       err.message = `${err.message} ${UNAVAILABLE_HINT}`;
-    } else if (err.errors.source_file) {
-      err.message = `${err.message} ${LONGER_AUDIO_HINT}`;
+    } else if (err.errors.source_file || err.errors.duration_seconds) {
+      err.message = `${err.message} ${longerHint}`;
     }
   }
   return err;
@@ -327,7 +330,9 @@ export class Transcription {
   /**
    * Price of a fast transcription of a short audio clip; free to call, billed per second of audio.
    * Pass either the `source_file` you will transcribe or its `duration_seconds`, not both. For longer
-   * audio quote the regular transcription, {@link Transcription.createPrice}.
+   * audio quote the regular transcription, {@link Transcription.createPrice}: a clip or duration the
+   * API rejects (422 on `source_file` / `duration_seconds`) is a `ValidationError` with the API's
+   * message plus that pointer.
    */
   async transcribeSyncPrice(
     params: TranscribeSyncPriceParams,
@@ -338,7 +343,7 @@ export class Transcription {
     try {
       resp = await this.http.post(this.http.resolveEndpoint('transcribe_sync_price'), { ...body, ...options });
     } catch (err) {
-      throw syncError(err);
+      throw syncError(err, LONGER_AUDIO_PRICE_HINT);
     }
     return parsePriceResult(unwrapData(resp));
   }

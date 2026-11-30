@@ -34,7 +34,8 @@ with Python SDK 0.6.1 (deAPI API v2).
 - `client.transcription.transcribeSync()` and `transcribeSyncPrice()`: fast transcription for
   short audio clips, with the transcript, detected language, duration, price and optional segment
   or word timestamps in the response (`SyncTranscription`). Longer audio goes to the regular
-  `create()`; a clip the API rejects as too long gets a pointer to it.
+  `create()`; a clip the API rejects as too long gets a pointer to it, and so does a
+  `transcribeSyncPrice()` quote for a file or `duration_seconds` it rejects (to `createPrice()`).
   Synchronous transcription is in limited availability; accounts without access get a 404 or a 422
   on `model`, which `isSyncTranscriptionUnavailable(err)` recognises.
 - `DeapiClient` with `apiKey`, `baseUrl`, `timeout`, `maxRetries`, `apiVersion`,

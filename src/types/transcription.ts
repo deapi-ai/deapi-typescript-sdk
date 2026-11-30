@@ -36,7 +36,7 @@ export type SyncTimestampLevel = 'segment' | 'word';
  */
 export interface SyncTranscription {
   request_id: string;
-  /** The transcript text. */
+  /** The transcript text (`''` when the API returns none). */
   transcription: string;
   /** Audio length in seconds (the billing unit), or `null` if absent. */
   duration: number | null;
@@ -63,7 +63,9 @@ export function parseSyncTranscription(value: unknown): SyncTranscription {
       `Invalid sync transcription: expected an object, got ${value === null ? 'null' : typeof value}`,
     );
   }
-  if (typeof value.transcription !== 'string') {
+  // A clip without speech can come back as a null transcription: that is an empty transcript.
+  const transcription = value.transcription === null ? '' : value.transcription;
+  if (typeof transcription !== 'string') {
     throw new TypeError("Invalid sync transcription: missing 'transcription'");
   }
   let segments: TranscriptSegment[] | null = null;
@@ -74,7 +76,7 @@ export function parseSyncTranscription(value: unknown): SyncTranscription {
   return {
     ...value,
     request_id: optionalString(value, 'request_id') ?? '',
-    transcription: value.transcription,
+    transcription,
     duration: toNumber(value.duration) ?? null,
     language: optionalString(value, 'language'),
     price: toNumber(value.price) ?? null,

@@ -132,6 +132,13 @@ describe('transcription.transcribeSync', () => {
     expect(mock.calls).toHaveLength(0);
   });
 
+  it('returns an empty transcription when the API sends null (no speech)', async () => {
+    const mock = new MockFetch().on('POST', SYNC, { json: { data: { ...PLAIN, transcription: null } } });
+    const client = makeClient(mock);
+    const out = await client.transcription.transcribeSync({ source_file: BYTES('a') });
+    expect(out.transcription).toBe('');
+  });
+
   it('maps a too-long clip to ValidationError with errors.source_file', async () => {
     const mock = new MockFetch().on('POST', SYNC, {
       status: 422,
@@ -282,6 +289,26 @@ describe('transcription.transcribeSyncPrice', () => {
     expect(err).toBeInstanceOf(NotFoundError);
     expect(isSyncTranscriptionUnavailable(err)).toBe(true);
   });
+
+  it.each([
+    ['duration_seconds', { duration_seconds: 3600 }],
+    ['source_file', { source_file: BYTES('a') }],
+  ])('points a too-long clip (422 on %s) to the regular transcription quote', async (field, params) => {
+    const mock = new MockFetch().on('POST', SYNC_PRICE, {
+      status: 422,
+      json: { message: 'The audio is too long.', errors: { [field]: ['The audio is longer than allowed.'] } },
+    });
+    const client = makeClient(mock);
+    const err = await client.transcription.transcribeSyncPrice(params).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ValidationError);
+    expect((err as ValidationError).errors[field]?.[0]).toBe('The audio is longer than allowed.');
+    expect((err as Error).message).toBe(
+      'The audio is too long. Fast transcription is for short audio clips; for longer audio quote the ' +
+        'regular transcription, client.transcription.createPrice().',
+    );
+    expect(isSyncTranscriptionUnavailable(err)).toBe(false);
+    expect(mock.calls).toHaveLength(1);
+  });
 });
 
 describe('parseSyncTranscription', () => {
@@ -304,9 +331,16 @@ describe('parseSyncTranscription', () => {
     });
   });
 
+  it('a null transcription (no speech) is an empty string', () => {
+    const out = parseSyncTranscription({ ...PLAIN, transcription: null });
+    expect(out.transcription).toBe('');
+    expect(out.request_id).toBe('req-123');
+  });
+
   it('rejects malformed responses', () => {
     expect(() => parseSyncTranscription(null)).toThrow(TypeError);
     expect(() => parseSyncTranscription({ text: 'x' })).toThrow(/transcription/);
+    expect(() => parseSyncTranscription({ transcription: 5 })).toThrow(/transcription/);
     expect(() => parseSyncTranscription({ transcription: 'x', segments: 'no' })).toThrow(/segments/);
     expect(() => parseSyncTranscription({ transcription: 'x', language: 5 })).toThrow(/language/);
   });
