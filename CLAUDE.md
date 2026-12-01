@@ -1,7 +1,7 @@
 # deapi-sdk-ts
 
 Public TypeScript SDK for the deAPI API (v2), published to npm as `@deapi/sdk` (GitHub repo: `deapi-ai/deapi-typescript-sdk`).
-It is a port of the official Python SDK (parity: Python 0.6.1); behaviour should match it unless a JS idiom says otherwise.
+It is a port of the official Python SDK (parity: Python 0.8.0); behaviour should match it unless a JS idiom says otherwise.
 Universal package: Node 20.16+, Deno, Bun, edge runtimes and browsers (browser use needs `dangerouslyAllowBrowser: true`).
 
 ## PUBLIC REPOSITORY — leak check before EVERY commit

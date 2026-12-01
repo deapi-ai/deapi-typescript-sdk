@@ -327,10 +327,9 @@ describe('audio.compose (music)', () => {
         model: 'm',
         duration: 10,
         reference_audio: BYTES('ID3'),
-        webhook_url: HOOK,
-        webhook_secret: 'x',
+        webhook_url: 'http://example.com/hook',
       }),
-    ).rejects.toThrow('webhook_secret must be 32-255 characters');
+    ).rejects.toThrow('webhook_url must use https');
     expect(mock.calls).toHaveLength(0);
   });
 });

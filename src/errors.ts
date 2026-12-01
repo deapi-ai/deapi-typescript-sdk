@@ -1,3 +1,31 @@
+/**
+ * Longest error text the SDK builds from a response body (the message, {@link DeapiError.detail}).
+ * A client-side bound, so an unexpected body (an HTML error page, a huge field list) cannot flood
+ * logs or a caller's output.
+ */
+export const MAX_MESSAGE_LENGTH = 2000;
+
+/** `text` cut to `limit` characters, ending in an ellipsis when it was longer. @internal */
+export function clipMessage(text: string, limit: number = MAX_MESSAGE_LENGTH): string {
+  return text.length <= limit ? text : `${text.slice(0, limit - 1)}…`;
+}
+
+/**
+ * `message` followed by each field error in `errors` (`{ field: [messages] }`):
+ * `message [field: error; field: error]`. The text of {@link DeapiError.detail}; usable on an error
+ * body from elsewhere (normalise it first, e.g. with the shape `ValidationError.errors` has). Messages
+ * listed without a field name (key `_`) are listed as they are. It is just `message` when there are
+ * no field errors, or only the one `message` already states. Cut to {@link MAX_MESSAGE_LENGTH}.
+ */
+export function formatErrorDetail(message: string, errors?: Record<string, readonly string[]> | null): string {
+  const details: string[] = [];
+  for (const [field, messages] of Object.entries(errors ?? {})) {
+    for (const msg of messages) details.push(field === '_' ? msg : `${field}: ${msg}`);
+  }
+  if (details.length === 0 || (details.length === 1 && details[0]!.endsWith(message))) return clipMessage(message);
+  return clipMessage(`${message} [${details.join('; ')}]`);
+}
+
 export interface DeapiErrorOptions {
   statusCode?: number | undefined;
   body?: Record<string, unknown> | undefined;
@@ -28,6 +56,22 @@ export class DeapiError extends Error {
       code = options.body.code;
     }
     this.code = code;
+  }
+
+  /**
+   * `message` followed by every field error the API listed, for showing to a person or an LLM:
+   * `message [field: error; field: error]`. The API's own 422 message repeats only the first field
+   * error ("... (and 1 more error)"), and some answers carry a generic message, so the cause is in
+   * the field errors. It is just `message` when the body lists none (or only the one `message`
+   * already states). `message` itself is unchanged. See {@link formatErrorDetail}.
+   */
+  get detail(): string {
+    const own = (this as { errors?: unknown }).errors;
+    const errors =
+      own && typeof own === 'object' && Object.keys(own).length > 0
+        ? (own as Record<string, string[]>)
+        : normalizeValidationErrors(this.body?.errors);
+    return formatErrorDetail(this.message, errors);
   }
 }
 

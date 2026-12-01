@@ -119,11 +119,11 @@ describe('video.generate', () => {
     expect(mock.calls).toHaveLength(0);
   });
 
-  it('rejects a short webhook secret', async () => {
-    const client = makeClient(new MockFetch());
-    await expect(
-      client.video.generate({ prompt: 'p', model: 'm', webhook_url: HOOK, webhook_secret: 'short' }),
-    ).rejects.toThrow('webhook_secret must be 32-255 characters');
+  it('leaves the webhook length rules to the API (a short secret is sent)', async () => {
+    const mock = new MockFetch().on('POST', 'videos/generations', submitted());
+    const client = makeClient(mock);
+    await client.video.generate({ prompt: 'p', model: 'm', webhook_url: HOOK, webhook_secret: 'short' });
+    expect(mock.last.json).toMatchObject({ webhook_url: HOOK, webhook_secret: 'short' });
   });
 });
 
@@ -142,14 +142,17 @@ describe('video.generatePrice', () => {
       fps: 24,
     });
     expect(price.price).toBe(0.5);
-    expect(mock.last.json).toEqual({ prompt: 'test', model: 'ltx', width: 512, height: 512, steps: 1, seed: 1, frames: 60, fps: 24 });
+    // Only what the quote endpoint takes: no prompt, seed or negative prompt.
+    expect(mock.last.json).toEqual({ model: 'ltx', width: 512, height: 512, steps: 1, frames: 60, fps: 24 });
   });
 
-  it('sends a minimal payload', async () => {
+  it('sends a minimal payload; needs no prompt', async () => {
     const mock = new MockFetch().on('POST', 'videos/generations/price', priced(0.5));
     const client = makeClient(mock);
-    expect((await client.video.generatePrice({ prompt: 'p', model: 'm', frames: 40 })).price).toBe(0.5);
-    expect(mock.last.json).toEqual({ prompt: 'p', model: 'm', frames: 40 });
+    expect((await client.video.generatePrice({ model: 'm', frames: 40 })).price).toBe(0.5);
+    expect(mock.last.json).toEqual({ model: 'm', frames: 40 });
+    await client.video.generatePrice({ prompt: 'p', negative_prompt: 'n', seed: 3, model: 'm', guidance: 2 });
+    expect(mock.last.json).toEqual({ model: 'm', guidance: 2 });
   });
 });
 
@@ -329,19 +332,17 @@ describe('video.animate (references)', () => {
     expect(mock.calls).toHaveLength(0);
   });
 
-  it.each([
-    ['ref_images', 9],
-    ['ref_videos', 1],
-    ['ref_audios', 3],
-  ] as const)('%s accepts at most %i files', async (field, cap) => {
-    const client = makeClient(new MockFetch());
+  it.each(['ref_images', 'ref_videos', 'ref_audios'] as const)('%s: every file is sent, the count is left to the API', async (field) => {
+    const mock = new MockFetch().on('POST', 'videos/animations', submitted());
+    const client = makeClient(mock);
     const params = {
       prompt: 'p',
       model: 'm',
       ref_images: [bytes('i')],
-      [field]: Array.from({ length: cap + 1 }, () => bytes('x')),
+      [field]: Array.from({ length: 12 }, () => bytes('x')),
     };
-    await expect(client.video.animate(params)).rejects.toThrow(`${field} accepts at most ${cap} files (got ${cap + 1})`);
+    await client.video.animate(params);
+    expect(formValues(mock.last.form, `${field}[11]`)).toHaveLength(1);
   });
 
   it('rejects audio-only references', async () => {
@@ -769,13 +770,16 @@ describe('video model-card defaults', () => {
     });
   });
 
-  it('describe and upscale never consult the catalogue', async () => {
+  it('describe never consults the catalogue; upscale does only for an unset scale', async () => {
     const mock = new MockFetch()
       .on('POST', 'videos/descriptions', submitted())
       .on('POST', 'videos/upscales', submitted());
     const client = cardClient(mock);
     await client.video.describe({ model: 'Ltx', video_url: 'https://example.com/v' });
-    await client.video.upscale({ model: 'Ltx', video: bytes('v') });
+    await client.video.upscale({ model: 'Ltx', video: bytes('v'), scale: 2 });
     expect(mock.callsTo('models', 'GET')).toHaveLength(0);
+    await client.video.upscale({ model: 'Ltx', video: bytes('v') });
+    expect(mock.callsTo('models', 'GET').length).toBeGreaterThan(0);
+    expect(formFields(mock.last.form)).toEqual({ model: 'Ltx' }); // Ltx has no scale range: none sent
   });
 });

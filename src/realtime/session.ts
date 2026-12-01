@@ -23,7 +23,7 @@ import {
   type StateChangeCallback,
   type WebSocketConstructor,
 } from './engine.js';
-import { checkDiscoveredAuthEndpoint, discoveryCache } from './discovery.js';
+import { discoveryCache, httpOrigin, isSameOrigin } from './discovery.js';
 import * as protocol from './protocol.js';
 
 /**
@@ -48,7 +48,8 @@ export interface RealtimeOptions {
   WebSocket?: WebSocketConstructor | undefined;
   /**
    * Channel authorization endpoint. Default: `DEAPI_WS_AUTH_URL`, else the `auth_endpoint` of
-   * `GET /websocket` when discovery ran, else `${baseUrl}/broadcasting/auth`.
+   * `GET /websocket` when discovery ran and it is on the API's own origin (scheme, host and port of
+   * `baseUrl`; any other is ignored with a warning), else `${baseUrl}/broadcasting/auth`.
    * Must be an absolute `http://` or `https://` URL. **It receives your API key**
    * (`Authorization: Bearer ...`, plus the client's `defaultHeaders`) on every (re)connect, so point
    * it only at a server you trust, e.g. your own proxy in front of the deAPI API.
@@ -254,9 +255,18 @@ export class Realtime {
 
   /** Fill every missing setting from the discovery response (explicit values keep precedence). */
   private applyDiscovered(discovered: WebSocketConfig): void {
-    const useAuthEndpoint = Boolean(discovered.auth_endpoint) && this.explicitAuthUrl === undefined;
-    // Checked before anything is applied, so a refused response leaves the session unconfigured.
-    if (useAuthEndpoint) checkDiscoveredAuthEndpoint(discovered.auth_endpoint!, this.http.config.baseUrl);
+    let useAuthEndpoint = Boolean(discovered.auth_endpoint) && this.explicitAuthUrl === undefined;
+    const baseUrl = this.http.config.baseUrl;
+    if (useAuthEndpoint && !isSameOrigin(discovered.auth_endpoint!, baseUrl)) {
+      // The channel authorization carries the API key, so it only goes to the API's own origin.
+      // The value is not echoed (it could carry credentials).
+      useAuthEndpoint = false;
+      this.http.logger.warn(
+        `[deapi] Ignoring the discovered auth_endpoint: it is not on the API's origin (${
+          httpOrigin(baseUrl) ?? 'unknown'
+        }); using ${this.authUrl}. Pass authUrl (or DEAPI_WS_AUTH_URL) to choose another endpoint.`,
+      );
+    }
     const conn = discovered.connection;
     let clientId: string;
     let channel: string;

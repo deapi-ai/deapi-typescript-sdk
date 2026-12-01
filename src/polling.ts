@@ -1,5 +1,6 @@
 import { JobTimeoutError } from './errors.js';
 import type { HttpClient, RequestCallOptions } from './http.js';
+import { pathSegment } from './paths.js';
 import { JobStatus } from './types/enums.js';
 import { parseJobResult, type JobResult } from './types/common.js';
 import { sleep, unwrapData } from './utils.js';
@@ -28,21 +29,26 @@ function timeoutError(requestId: string, maxWait: number): JobTimeoutError {
   );
 }
 
-/** A submitted job that can be polled for status. */
+/**
+ * A submitted job that can be polled for status.
+ *
+ * The request id goes into the status URL as one path segment, so only ids made of letters, digits,
+ * `-` and `_` are accepted (the API's ids are UUIDs); anything else throws `Error`.
+ */
 export class Job {
   readonly requestId: string;
   private readonly http: HttpClient;
   private readonly statusUrl: string;
 
   constructor(requestId: string, http: HttpClient, statusUrl?: string) {
-    this.requestId = String(requestId);
+    this.requestId = pathSegment(requestId, 'requestId'); // one path segment: never another endpoint
     this.http = http;
     this.statusUrl = statusUrl ?? http.resolveEndpoint('request_status');
   }
 
   /** Poll once and return the current status. */
   async status(options: RequestCallOptions = {}): Promise<JobResult> {
-    const url = `${this.statusUrl}/${encodeURIComponent(this.requestId)}`;
+    const url = `${this.statusUrl}/${this.requestId}`;
     const resp = await this.http.get(url, options);
     return parseJobResult(unwrapData(resp));
   }
@@ -93,13 +99,16 @@ export class Job {
 export class Jobs {
   constructor(private readonly http: HttpClient) {}
 
-  /** Return a {@link Job} handle for an already submitted job (no HTTP request). */
+  /**
+   * Return a {@link Job} handle for an already submitted job (no HTTP request). Throws `Error` for an
+   * id with anything but letters, digits, `-` and `_`.
+   */
   get(requestId: string): Job {
     return new Job(requestId, this.http, this.http.resolveEndpoint('request_status'));
   }
 
   /** Poll a job once and return its current status. */
-  status(requestId: string, options: RequestCallOptions = {}): Promise<JobResult> {
+  async status(requestId: string, options: RequestCallOptions = {}): Promise<JobResult> {
     return this.get(requestId).status(options);
   }
 }

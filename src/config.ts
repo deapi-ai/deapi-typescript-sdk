@@ -1,3 +1,4 @@
+import type { ModelCardCache } from './cards.js';
 import { API_PREFIX, API_VERSION, DEFAULT_BASE_URL, DEFAULT_OAI_BASE_URL } from './constants.js';
 import { isBrowserLike } from './runtime.js';
 import { VERSION } from './version.js';
@@ -5,8 +6,9 @@ import { VERSION } from './version.js';
 export const DEFAULT_TIMEOUT_MS = 30_000;
 export const DEFAULT_MAX_RETRIES = 3;
 /**
- * Upper bound on how long the SDK actually sleeps for a 429 `Retry-After`, whatever the server
- * sends. The true value is still carried on the thrown {@link RateLimitError}.
+ * Longest 429 `Retry-After` the client waits out before retrying. A 429 asking for longer (a day
+ * bucket, a far-future HTTP-date) is thrown at once rather than slept on, since an early retry would
+ * only be refused again; the server's value is on `RateLimitError.retryAfter`.
  */
 export const DEFAULT_MAX_RETRY_AFTER_MS = 60_000;
 
@@ -64,8 +66,33 @@ export interface ClientOptions {
    * Default: on (`DEAPI_FILL_MODEL_DEFAULTS=0` disables).
    */
   fillModelDefaults?: boolean | undefined;
-  /** Cap on a 429 `Retry-After` sleep, in **milliseconds**. Default: 60 000. */
+  /**
+   * Longest 429 `Retry-After` the client waits out before retrying, in **milliseconds**. Default:
+   * 60 000. A 429 whose `Retry-After` is longer is thrown at once as `RateLimitError` (with the
+   * server's `retryAfter`) instead of being retried early, which the API would refuse again.
+   */
   maxRetryAfter?: number | undefined;
+  /**
+   * How often a POST, PUT, PATCH or DELETE refused with 429 is sent again. Default: as many times
+   * as `maxRetries`. `0` throws the first 429. GET is not affected. A 429 is refused before
+   * processing, so a resend never charges twice; with a small `maxRetryAfter` this bounds the wait
+   * of a paid request (e.g. on a server whose callers time out).
+   */
+  postRateLimitRetries?: number | undefined;
+  /**
+   * A {@link ModelCardCache} shared by many clients, so each account's model catalogue (used to
+   * fill model-card defaults) is fetched once for all of them. By default every client keeps its
+   * own. Clients on one cache share a catalogue when they have the same API key and `baseUrl`, or
+   * the same `modelCacheKey`.
+   */
+  modelCache?: ModelCardCache | undefined;
+  /**
+   * The key of this client's catalogue in `modelCache` instead of its API key (e.g. an account id,
+   * to share one catalogue between that account's keys). Derive it only from an authenticated
+   * identity (the account the key was verified to belong to), never from a value a caller chooses:
+   * clients with the same `modelCacheKey` share the catalogue and its fetch-failure state.
+   */
+  modelCacheKey?: string | undefined;
   /**
    * Custom `fetch` implementation (the TS counterpart of the Python SDK's injectable `http_client`).
    * Auth is sent per request, so one shared fetch/agent can serve many per-user clients.
@@ -101,6 +128,8 @@ export interface ClientConfig {
   readonly apiVersion: string;
   readonly fillModelDefaults: boolean;
   readonly maxRetryAfter: number;
+  /** Resends of a POST / PUT / PATCH / DELETE refused with 429 (`undefined` = as many as `maxRetries`). */
+  readonly postRateLimitRetries: number | undefined;
   readonly userAgent: string;
   readonly defaultHeaders: Readonly<Record<string, string>>;
   /**
@@ -223,6 +252,10 @@ export function resolveConfig(options: ClientOptions = {}): ClientConfig {
     apiVersion: checkApiVersion(options.apiVersion || readEnv('DEAPI_API_VERSION')),
     fillModelDefaults: options.fillModelDefaults ?? parseFlag(readEnv('DEAPI_FILL_MODEL_DEFAULTS')),
     maxRetryAfter: checkNonNegative('maxRetryAfter', options.maxRetryAfter ?? DEFAULT_MAX_RETRY_AFTER_MS),
+    postRateLimitRetries:
+      options.postRateLimitRetries === undefined || options.postRateLimitRetries === null
+        ? undefined
+        : Math.floor(checkNonNegative('postRateLimitRetries', options.postRateLimitRetries)),
     userAgent: `deapi-sdk-ts/${VERSION}`,
     defaultHeaders: Object.freeze({ ...(options.defaultHeaders ?? {}) }),
     browserLike,

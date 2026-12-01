@@ -2,6 +2,9 @@
 
 // Client and configuration
 export { DeapiClient } from './client.js';
+export type { ClientRequestOptions } from './client.js';
+export { ModelCardCache } from './cards.js';
+export type { ModelCardCacheOptions } from './cards.js';
 export type { ClientOptions, ClientConfig, FetchLike, Logger, ResponseHook, ResponseInfo } from './config.js';
 export { HttpClient, UPLOAD_MIN_BYTES_PER_SEC, normalizeFilePart, parseRetryAfter } from './http.js';
 export { DOWNLOAD_STREAM_HEADERS, checkDownloadUrl } from './download.js';
@@ -18,6 +21,7 @@ export type { WaitOptions } from './polling.js';
 // Files
 export { fileFromPath, normalizeFile, normalizeFiles, guessContentType } from './files.js';
 export type { FileInput, FileData, BinaryData, NormalizedFile } from './files.js';
+export { formBool, webhookFields } from './payload.js';
 export type { WebhookParams } from './payload.js';
 
 // Realtime (WebSocket)
@@ -231,6 +235,8 @@ export {
   RealtimeError,
   ServerError,
   ValidationError,
+  MAX_MESSAGE_LENGTH,
+  formatErrorDetail,
   isSyncTranscriptionUnavailable,
   isWebUnavailable,
 } from './errors.js';

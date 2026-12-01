@@ -99,11 +99,13 @@ describe('transcription.transcribeSync', () => {
     expect(seg.words?.[1]?.end).toBe(1.1);
   });
 
-  it('keeps an explicit include_ts: false', async () => {
+  it('keeps an explicit include_ts: false, but ts_level sends include_ts: true', async () => {
     const mock = new MockFetch().on('POST', SYNC, { json: { data: PLAIN } });
     const client = makeClient(mock);
     await client.transcription.transcribeSync({ source_file: BYTES('a'), include_ts: false });
     expect(formFields(mock.last.form)).toEqual({ model: SYNC_TRANSCRIPTION_MODEL, include_ts: '0' });
+    await client.transcription.transcribeSync({ source_file: BYTES('a'), include_ts: false, ts_level: 'word' });
+    expect(formFields(mock.last.form)).toEqual({ model: SYNC_TRANSCRIPTION_MODEL, include_ts: '1', ts_level: 'word' });
   });
 
   it('segment-level timestamps have no words', async () => {

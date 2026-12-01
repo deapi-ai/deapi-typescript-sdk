@@ -1,4 +1,4 @@
-import { VIDEO_KEYS, fillPayload } from '../cards.js';
+import { UPSCALE_KEYS, VIDEO_KEYS, fillPayload } from '../cards.js';
 import { downloadText } from '../download.js';
 import { DeapiError } from '../errors.js';
 import { normalizeFile, type FileInput } from '../files.js';
@@ -22,8 +22,25 @@ import { isPlainObject, unwrapData } from '../utils.js';
 /** Parameters of {@link Video.generate} (text-to-video). */
 export type VideoGenerateParams = Text2VideoParams;
 
-/** Parameters of {@link Video.generatePrice}. */
-export type VideoGeneratePriceParams = Omit<Text2VideoParams, 'enhance_prompt' | keyof WebhookParams>;
+/**
+ * Parameters of {@link Video.generatePrice}: what the quote endpoint takes (the model and the output
+ * settings).
+ */
+export interface VideoGeneratePriceParams {
+  model: string;
+  width?: number | undefined;
+  height?: number | undefined;
+  frames?: number | undefined;
+  fps?: number | undefined;
+  steps?: number | undefined;
+  guidance?: number | undefined;
+  /** @deprecated Not sent: the quote endpoint takes no prompt (it does not change the price). */
+  prompt?: string | undefined;
+  /** @deprecated Not sent: the quote endpoint takes no seed. */
+  seed?: number | undefined;
+  /** @deprecated Not sent: the quote endpoint takes no negative prompt. */
+  negative_prompt?: string | undefined;
+}
 
 /** Parameters of {@link Video.animate} (image-to-video, keyframe or full-reference mode). */
 export interface VideoAnimateParams extends Img2VideoParams {
@@ -31,11 +48,14 @@ export interface VideoAnimateParams extends Img2VideoParams {
   first_frame_image?: FileInput | undefined;
   /** Keyframe mode: the last frame (models that support it). */
   last_frame_image?: FileInput | undefined;
-  /** Reference mode: up to 9 images; `ref_images[0]` is `<Picture 1>` in the prompt. */
+  /** Reference mode: images (card: `max_ref_images`); `ref_images[0]` is `<Picture 1>` in the prompt. */
   ref_images?: FileInput[] | FileInput | undefined;
-  /** Reference mode: at most 1 video; `ref_videos[0]` is `<Video 1>`. */
+  /** Reference mode: videos (card: `max_ref_videos`); `ref_videos[0]` is `<Video 1>`. */
   ref_videos?: FileInput[] | FileInput | undefined;
-  /** Reference mode: up to 3 audios (needs an image or video reference); `ref_audios[0]` is `<Audio 1>`. */
+  /**
+   * Reference mode: audios (card: `max_ref_audios`; needs an image or video reference);
+   * `ref_audios[0]` is `<Audio 1>`.
+   */
   ref_audios?: FileInput[] | FileInput | undefined;
 }
 
@@ -48,11 +68,11 @@ export interface VideoAnimatePriceParams {
   fps?: number | undefined;
   steps?: number | undefined;
   guidance?: number | undefined;
-  /** Number of reference images the job will carry (0-9). */
+  /** Number of reference images the job will carry. */
   ref_images_count?: number | undefined;
-  /** Number of reference videos the job will carry (0-1). */
+  /** Number of reference videos the job will carry. */
   ref_videos_count?: number | undefined;
-  /** Number of reference audios the job will carry (0-3). */
+  /** Number of reference audios the job will carry. */
   ref_audios_count?: number | undefined;
 }
 
@@ -109,7 +129,11 @@ export interface VideoDescribePriceParams {
 export interface VideoUpscaleParams extends WebhookParams {
   video: FileInput;
   model: string;
-  /** Upscale factor; only models whose card has a `scale` range accept it (e.g. FlashVSR: 2-4). */
+  /**
+   * Upscale factor. A model whose card has a `min_scale` / `max_scale` range requires it; left unset,
+   * the card's default factor is sent, else the smallest of the range. A model without a range has a
+   * fixed factor and refuses `scale` (the API's 422).
+   */
   scale?: number | undefined;
 }
 
@@ -145,7 +169,7 @@ export class Video {
    */
   async generate(params: VideoGenerateParams, options: RequestCallOptions = {}): Promise<Job> {
     const webhook = webhookFields(params.webhook_url, params.webhook_secret);
-    const payload = { ...buildTxt2VideoPayload(params, true), ...webhook };
+    const payload = { ...buildTxt2VideoPayload(params), ...webhook };
     await fillPayload(this.http, payload, VIDEO_KEYS, { seed: true, signal: options.signal });
     const resp = await this.http.post(this.http.resolveEndpoint('txt2video'), { json: payload, ...options });
     return jobFromResponse(this.http, resp);
@@ -154,10 +178,21 @@ export class Video {
   /**
    * Calculate the price of a text-to-video generation.
    *
-   * Unset `width`, `height`, `frames`, `fps` and `steps` are taken from the model's `info.defaults`.
+   * Takes what the quote endpoint takes: the model and the output settings (`prompt`, `seed` and
+   * `negative_prompt` are accepted for compatibility but not sent; they do not change the price).
+   * Unset `width`, `height`, `frames`, `fps` and `steps` are filled from the model card exactly as
+   * for {@link Video.generate}.
    */
   async generatePrice(params: VideoGeneratePriceParams, options: RequestCallOptions = {}): Promise<PriceResult> {
-    const payload = buildTxt2VideoPayload(params, false);
+    const payload = dropNone({
+      model: params.model,
+      width: params.width,
+      height: params.height,
+      frames: params.frames,
+      fps: params.fps,
+      steps: params.steps,
+      guidance: params.guidance,
+    });
     await fillPayload(this.http, payload, VIDEO_KEYS, { signal: options.signal });
     const resp = await this.http.post(this.http.resolveEndpoint('txt2video_price'), { json: payload, ...options });
     return parsePriceResult(unwrapData(resp));
@@ -176,14 +211,14 @@ export class Video {
    * The order of each reference list binds the files to prompt tags: `ref_images[0]` is
    * `<Picture 1>`, `ref_images[1]` is `<Picture 2>`, `ref_videos[0]` is `<Video 1>` and
    * `ref_audios[0]` is `<Audio 1>` (`<Audio 2>` if the reference video has its own audio track).
-   * Numbering is independent per type. Reference limits come from the model card
-   * (`max_ref_images`, `max_ref_videos`, `max_ref_audios`, `max_ref_files`); the API never accepts
-   * more than 9 images, 1 video or 3 audios. Parts are sent as `ref_images[0]`, `ref_images[1]`, ...
+   * Numbering is independent per type. How many references a model takes is on its card
+   * (`max_ref_images`, `max_ref_videos`, `max_ref_audios`, `max_ref_files`); the API checks the
+   * counts (a 422 states its limit). Parts are sent as `ref_images[0]`, `ref_images[1]`, ...
    *
    * Unset `width`, `height`, `frames`, `fps` and `steps` are taken from the model's `info.defaults`;
    * `seed` defaults to -1 (random).
    *
-   * @throws Error on mixed modes, audio-only references, too many references, or no image source.
+   * @throws Error on mixed modes, audio-only references, or no image source.
    */
   async animate(params: VideoAnimateParams, options: RequestCallOptions = {}): Promise<Job> {
     const webhook = webhookFields(params.webhook_url, params.webhook_secret);
@@ -197,9 +232,8 @@ export class Video {
    * Calculate the price of an image-to-video animation.
    *
    * For reference mode pass the *number* of reference files the job will carry, not the files
-   * (`ref_images_count` 0-9, `ref_videos_count` 0-1, `ref_audios_count` 0-3). More than 2 reference
-   * images applies a x2 multiplier, any reference video x3 (the highest wins, they do not stack).
-   * Reference audio adds no surcharge. The quote does not check model limits.
+   * (`ref_images_count`, `ref_videos_count`, `ref_audios_count`): reference images and videos can
+   * raise the price. The API checks the counts; the quote does not check the model's own limits.
    *
    * Unset `width`, `height`, `frames`, `fps` and `steps` are taken from the model's `info.defaults`.
    */
@@ -305,14 +339,16 @@ export class Video {
   /**
    * Submit a video upscale job.
    *
-   * `scale` is the upscale factor; only models whose card has a `scale` range accept it
-   * (e.g. FlashVSR: 2-4). Left unset, such models use their smallest factor.
+   * `scale` is the upscale factor. A model whose card has a `min_scale` / `max_scale` range requires
+   * it; left unset, the card's default factor is sent, else the smallest of the range. A model
+   * without a range has a fixed factor and refuses `scale` (the API's 422).
    */
   async upscale(params: VideoUpscaleParams, options: RequestCallOptions = {}): Promise<Job> {
     const data: FormData_ = { model: params.model };
     if (!isUnset(params.scale)) data.scale = params.scale;
     Object.assign(data, webhookFields(params.webhook_url, params.webhook_secret));
     const files: FileList_ = [['video', normalizeFile(params.video, 'video')]];
+    await fillPayload(this.http, data, UPSCALE_KEYS, { form: true, signal: options.signal });
     const resp = await this.http.post(this.http.resolveEndpoint('vid_upscale'), { data, files, ...options });
     return jobFromResponse(this.http, resp);
   }
@@ -321,7 +357,8 @@ export class Video {
    * Calculate the price of a video upscale.
    *
    * Pass the `video` itself (sent as multipart with `scale` / `duration`), or its `width`, `height`
-   * and `duration` (seconds).
+   * and `duration` (seconds). An unset `scale` is filled as for {@link Video.upscale}, so the quote is
+   * for the factor the job will use.
    */
   async upscalePrice(params: VideoUpscalePriceParams, options: RequestCallOptions = {}): Promise<PriceResult> {
     const url = this.http.resolveEndpoint('vid_upscale_price');
@@ -331,6 +368,7 @@ export class Video {
       if (!isUnset(params.scale)) data.scale = params.scale;
       if (!isUnset(params.duration)) data.duration = params.duration;
       const files: FileList_ = [['video', normalizeFile(params.video as FileInput, 'video')]];
+      await fillPayload(this.http, data, UPSCALE_KEYS, { form: true, signal: options.signal });
       resp = await this.http.post(url, { data, files, ...options });
     } else {
       const payload = dropNone({
@@ -340,6 +378,7 @@ export class Video {
         scale: params.scale,
         duration: params.duration,
       });
+      await fillPayload(this.http, payload, UPSCALE_KEYS, { signal: options.signal });
       resp = await this.http.post(url, { json: payload, ...options });
     }
     return parsePriceResult(unwrapData(resp));
@@ -379,7 +418,7 @@ function rejectRenamedVideoParam(params: object, method: string): void {
   }
 }
 
-function buildTxt2VideoPayload(params: Text2VideoParams, withEnhance: boolean): Record<string, unknown> {
+function buildTxt2VideoPayload(params: Text2VideoParams): Record<string, unknown> {
   return dropNone({
     prompt: params.prompt,
     model: params.model,
@@ -391,7 +430,7 @@ function buildTxt2VideoPayload(params: Text2VideoParams, withEnhance: boolean): 
     fps: params.fps,
     negative_prompt: params.negative_prompt,
     guidance: params.guidance,
-    enhance_prompt: withEnhance ? params.enhance_prompt : undefined,
+    enhance_prompt: params.enhance_prompt,
   });
 }
 
@@ -411,13 +450,6 @@ function buildImg2VideoMultipart(
     throw new Error(
       'ref_images/ref_videos/ref_audios cannot be combined with first_frame_image/last_frame_image',
     );
-  }
-  for (const [label, items, cap] of [
-    ['ref_images', images, 9],
-    ['ref_videos', videos, 1],
-    ['ref_audios', audios, 3],
-  ] as const) {
-    if (items.length > cap) throw new Error(`${label} accepts at most ${cap} files (got ${items.length})`);
   }
   if (audios.length > 0 && images.length === 0 && videos.length === 0) {
     throw new Error('ref_audios requires at least one ref_images or ref_videos entry');

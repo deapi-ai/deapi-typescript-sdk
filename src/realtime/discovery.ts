@@ -114,31 +114,29 @@ export function parseWebSocketConfig(resp: unknown): WebSocketConfig {
   return config;
 }
 
-/**
- * Refuse a discovered `auth_endpoint` the API key must not be sent to. It receives
- * `Authorization: Bearer <key>` on every (re)connect, so it must be `https://`, or else on exactly
- * the origin of the client's `baseUrl` (e.g. a local `http://` development server). This means a
- * plain `http://` endpoint is never accepted for an `https://` API. An explicit `authUrl` /
- * `DEAPI_WS_AUTH_URL` is the caller's choice and is not checked here. The value is not echoed.
- */
-export function checkDiscoveredAuthEndpoint(endpoint: string, baseUrl: string): void {
-  const url = new URL(endpoint);
-  if (url.protocol === 'https:') return;
-  let base: URL | undefined;
+/** The origin (`scheme://host:port`) of an http(s) URL without credentials, else `undefined`. */
+export function httpOrigin(value: string): string | undefined {
+  let url: URL;
   try {
-    base = new URL(baseUrl);
+    url = new URL(value.trim());
   } catch {
-    base = undefined;
+    return undefined;
   }
-  if (base !== undefined && url.origin === base.origin) return;
-  const why =
-    base?.protocol === 'https:'
-      ? 'is plain http:// while the API is https://'
-      : 'is plain http:// on another origin than the API';
-  throw new RealtimeError(
-    `The WebSocket discovery response has an auth_endpoint that ${why}; the API key is not sent there. ` +
-      'Pass authUrl (or DEAPI_WS_AUTH_URL) to choose the authorization endpoint explicitly.',
-  );
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.hostname || url.username || url.password) {
+    return undefined;
+  }
+  return url.origin;
+}
+
+/**
+ * Whether a discovered `auth_endpoint` may receive the API key: only on the API's own origin
+ * (scheme, host and port of `baseUrl`, so https unless the API itself is http). It receives
+ * `Authorization: Bearer <key>` on every (re)connect. An explicit `authUrl` / `DEAPI_WS_AUTH_URL` is
+ * the caller's choice and is not checked.
+ */
+export function isSameOrigin(endpoint: string, baseUrl: string): boolean {
+  const origin = httpOrigin(endpoint);
+  return origin !== undefined && origin === httpOrigin(baseUrl);
 }
 
 /** How long a discovered `GET /websocket` response is reused by new realtime sessions (ms). */

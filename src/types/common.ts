@@ -21,7 +21,7 @@ export interface JobResult {
   result_url?: string | null;
   results_alt_formats?: Record<string, unknown> | null;
   result?: string | null;
-  /** Percentage 0–100. */
+  /** Percentage 0–100, as the API reports it; `null` when the response has none. */
   progress?: number | null;
   // Failure surface (all null unless the job failed)
   /** `WORKER_TIMEOUT` | `WORKER_ERROR` | `PROCESSING_ERROR` */
@@ -147,11 +147,19 @@ export function objectOrNull<T = Record<string, unknown>>(value: unknown): T | n
   return isPlainObject(value) ? (value as T) : null;
 }
 
+/**
+ * Validate a job status. `status` is one of the API's values (`pending`, `processing`, `done`,
+ * `error`); `failed` (not sent by the current API) is read as `error`, so a payload that uses it
+ * still ends a wait as a failure. Any other value is kept as it is (and is not terminal).
+ * `progress` is `null` when the response has none (the API sends `0` for a job that has not
+ * reported progress yet).
+ */
 export function parseJobResult(value: unknown): JobResult {
   const obj = asRecord(value, 'job result');
   if (typeof obj.status !== 'string') throw new TypeError('Invalid job result: missing status');
-  const progress = obj.progress === undefined ? 0 : obj.progress === null ? null : (toNumber(obj.progress) ?? null);
-  return { ...obj, status: obj.status, progress } as JobResult;
+  const status = obj.status.trim().toLowerCase() === 'failed' ? JobStatus.ERROR : obj.status;
+  const progress = obj.progress === undefined || obj.progress === null ? null : (toNumber(obj.progress) ?? null);
+  return { ...obj, status, progress } as JobResult;
 }
 
 /** The cost of a finished job, normalized from {@link JobResult.price}. */

@@ -18,6 +18,7 @@ import {
   RateLimitError,
   ServerError,
   ValidationError,
+  clipMessage,
 } from './errors.js';
 import { normalizeFile, type BinaryData, type FileInput, type NormalizedFile } from './files.js';
 import { combineSignals, isPlainObject, sleep as defaultSleep, toNumber } from './utils.js';
@@ -196,8 +197,14 @@ export class HttpClient {
   private readonly fetchImpl: FetchLike;
   /** Sleep used between retries; replaceable in tests. @internal */
   sleep: (ms: number, signal?: AbortSignal) => Promise<void> = defaultSleep;
-  /** Per-client cache slot used by the model-card defaults. @internal */
+  /** Per-client cache slot used by the model-card defaults (without a shared `modelCache`). @internal */
   cardCache: unknown = undefined;
+  /** The shared model catalogue cache (`ClientOptions.modelCache`), if any. @internal */
+  modelCache: unknown = undefined;
+  /** `ClientOptions.modelCacheKey`. @internal */
+  modelCacheKey: string | undefined = undefined;
+  /** This client's entry key in `modelCache` (an HMAC, computed once). @internal */
+  modelCacheEntryKey: Promise<string> | undefined = undefined;
   /** Per-client cache slot used by the realtime settings discovery (`GET /websocket`). @internal */
   websocketDiscovery: unknown = undefined;
   /** Called after every HTTP attempt that got a response (see `ClientOptions.onResponse`). */
@@ -205,11 +212,22 @@ export class HttpClient {
 
   constructor(
     config: ClientConfig,
-    options: { fetch?: FetchLike | undefined; logger?: Logger | undefined; onResponse?: ResponseHook | undefined } = {},
+    options: {
+      fetch?: FetchLike | undefined;
+      logger?: Logger | undefined;
+      onResponse?: ResponseHook | undefined;
+      modelCache?: unknown;
+      modelCacheKey?: string | undefined;
+    } = {},
   ) {
     this.config = config;
     this.logger = options.logger ?? console;
     this.onResponse = options.onResponse;
+    if (options.modelCacheKey !== undefined && (typeof options.modelCacheKey !== 'string' || !options.modelCacheKey)) {
+      throw new Error('modelCacheKey must be a non-empty string');
+    }
+    this.modelCache = options.modelCache ?? undefined;
+    this.modelCacheKey = options.modelCacheKey;
     const f = options.fetch ?? (globalThis.fetch as FetchLike | undefined);
     if (typeof f !== 'function') {
       throw new Error('No fetch implementation found. Use Node.js >= 20.16 or pass `fetch` in the client options.');
@@ -318,6 +336,7 @@ export class HttpClient {
     const upper = method.toUpperCase();
     const fullUrl = this.buildUrl(url, options.params);
     let lastError: Error | undefined;
+    let rateLimited = 0; // 429s of this request already retried
 
     for (let attempt = 0; attempt <= this.config.maxRetries; attempt++) {
       try {
@@ -330,8 +349,9 @@ export class HttpClient {
         // A one-shot stream body was consumed by this attempt and cannot be sent again.
         if (isStream(options.body)) throw err;
         if (options.retry === false) throw err;
-        const wait = this.shouldRetry(err, attempt, upper);
+        const wait = this.shouldRetry(err, attempt, upper, rateLimited);
         if (wait === undefined) throw err;
+        if (err instanceof RateLimitError) rateLimited++;
         await this.sleep(wait, options.signal);
       }
     }
@@ -532,7 +552,7 @@ export class HttpClient {
     let message: unknown = body.message;
     if (typeof message !== 'string' || !message) message = nested ? nested.message : body.error;
     if (typeof message !== 'string' || !message) message = text || `HTTP ${status}`;
-    const msg = message as string;
+    const msg = clipMessage(message as string); // a non-JSON body (an HTML error page) can be large
 
     let code = typeof body.code === 'string' && body.code ? body.code : undefined;
     if (code === undefined && nested) {
@@ -604,14 +624,27 @@ export class HttpClient {
     }
   }
 
-  /** Milliseconds to wait before retrying, or `undefined` when the error must not be retried. */
-  shouldRetry(err: Error, attempt: number, method = 'GET'): number | undefined {
+  /**
+   * Milliseconds to wait before retrying, or `undefined` when the error must not be retried.
+   *
+   * A 429 is retried after its `Retry-After` (at least 1 s) only when that is at most
+   * `maxRetryAfter`; a longer one is thrown at once. `rateLimited` is how many 429s of this request
+   * were already retried: a non-GET/HEAD/OPTIONS request gets at most `postRateLimitRetries` of them
+   * (when set).
+   */
+  shouldRetry(err: Error, attempt: number, method = 'GET', rateLimited = 0): number | undefined {
     if (attempt >= this.config.maxRetries) return undefined;
-    if (err instanceof RateLimitError) {
-      // Honour Retry-After (at least 1 s) but never sleep longer than the configured cap.
-      return Math.min(Math.max(err.retryAfter * 1000, 1000), this.config.maxRetryAfter);
-    }
     const safe = SAFE_METHODS.has(method.toUpperCase());
+    if (err instanceof RateLimitError) {
+      // A 429 was refused before processing, so resending cannot double-charge; the cost is the
+      // wait. Waiting less than the server asks would only earn another 429, so a Retry-After over
+      // the cap is thrown now (its value stays on err.retryAfter).
+      const limit = this.config.postRateLimitRetries;
+      if (!safe && limit !== undefined && rateLimited >= limit) return undefined;
+      const wanted = err.retryAfter * 1000;
+      if (wanted > this.config.maxRetryAfter) return undefined;
+      return Math.min(Math.max(wanted, 1000), this.config.maxRetryAfter);
+    }
     const backoff = Math.min(2 ** attempt * 1000, 8000);
     if (err instanceof ServerError) return safe ? backoff : undefined;
     if (err instanceof NetworkError && (safe || err.neverSent)) return backoff;

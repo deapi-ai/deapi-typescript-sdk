@@ -137,7 +137,9 @@ const client = new DeapiClient({
   maxRetries: 5,                       // retry attempts (default 3)
   apiVersion: 'v2',                    // only "v2" is accepted (default)
   fillModelDefaults: true,             // default; see "Model-card defaults"
-  maxRetryAfter: 60_000,               // cap on a 429 Retry-After sleep, in ms
+  maxRetryAfter: 60_000,               // longest 429 Retry-After waited out, in ms (longer: thrown at once)
+  postRateLimitRetries: 1,             // resends of a POST / PATCH / DELETE refused with 429 (default: maxRetries)
+  // modelCache: new ModelCardCache(), // share the model catalogue between clients (default: one per client)
   fetch: globalThis.fetch,             // custom fetch (proxy, keep-alive agent, logging, tests)
   defaultHeaders: { 'X-App': 'my-app' },
   logger: console,                     // { warn, debug? }
@@ -153,7 +155,9 @@ const client = new DeapiClient({
 | `fillModelDefaults` | `DEAPI_FILL_MODEL_DEFAULTS` (`0` disables) | on |
 | `timeout` | | `30000` ms (`0` disables) |
 | `maxRetries` | | `3` |
-| `maxRetryAfter` | | `60000` ms (cap on a 429 `Retry-After` sleep) |
+| `maxRetryAfter` | | `60000` ms (longest 429 `Retry-After` waited out; a longer one is thrown at once) |
+| `postRateLimitRetries` | | as `maxRetries` (resends of a non-GET request refused with 429) |
+| `modelCache` / `modelCacheKey` | | a catalogue per client (see [Sharing the model catalogue](#sharing-the-model-catalogue)) |
 | `fetch` | | `globalThis.fetch` |
 | `defaultHeaders` | | none |
 | `logger` | | `console` |
@@ -201,7 +205,9 @@ leave one unset, the SDK fills it from the model's `info.defaults` in `GET /mode
 request per client, then cached), and `seed` defaults to `-1` (random). Explicit values always win.
 A price quote is filled exactly like its job. An image edit keeps the size of its source image
 (`width` / `height` are sent only when you set them), and a text-to-speech `voice` is one the
-requested `lang` offers (none when it offers none, so the API answers). Disable with `new DeapiClient({ fillModelDefaults: false })` or `DEAPI_FILL_MODEL_DEFAULTS=0`; the
+requested `lang` offers (none when it offers none, so the API answers). A video upscale on a model
+with a `min_scale` / `max_scale` range gets the card's default `scale`, else the smallest of the
+range (a fixed-factor model gets none). Disable with `new DeapiClient({ fillModelDefaults: false })` or `DEAPI_FILL_MODEL_DEFAULTS=0`; the
 API then applies its own defaults.
 
 ## Usage
@@ -282,7 +288,7 @@ await client.video.generateFromAudio({
   model: 'Ltx2_5_22B_Dist_INT8',
 });
 
-// Upscale (`scale` on models whose card has a scale range)
+// Upscale (`scale` on models whose card has a scale range; left unset: the card's default, else the smallest)
 await client.video.upscale({ video: await fileFromPath('low_res.mp4'), model: 'FlashVSR_Tiny', scale: 2 });
 
 // Describe a video: events, scenes and metadata
@@ -294,8 +300,8 @@ const describeJob = await client.video.describe({
 const description = await client.video.getDescription(await describeJob.wait()); // events, scenes, meta
 ```
 
-Reference limits (`max_ref_images`, `max_ref_videos`, `max_ref_audios`) come from the model card;
-the API never accepts more than 9 images, 1 video or 3 audios.
+How many references a model takes is on its card (`max_ref_images`, `max_ref_videos`,
+`max_ref_audios`, `max_ref_files`); the API checks the counts (a 422 states its limit).
 
 ### Audio
 
@@ -720,9 +726,9 @@ try {
   `http(s)://` URL). Without it the `auth_endpoint` announced by `GET /websocket` is used when
   discovery ran, else `{baseUrl}/broadcasting/auth`. **It receives your API key** as
   `Authorization: Bearer ...` on every (re)connect, so point it only at a server you trust. For the
-  same reason a discovered `auth_endpoint` is used only if it is `https://` or on the exact origin of
-  `baseUrl` (never plain `http://` for an `https://` API); otherwise `connect()` throws
-  `RealtimeError` and nothing is sent there. An explicit `authUrl` is not restricted this way.
+  same reason a discovered `auth_endpoint` is used only when it is on the API's own origin (scheme,
+  host and port of `baseUrl`); any other is ignored with a warning and
+  `{baseUrl}/broadcasting/auth` is used. An explicit `authUrl` is not restricted this way.
 - `rt.wait()` and `rt.events()` accept a `signal` to stop early. With TypeScript 5.2+ a session can
   be scoped: `await using rt = await client.realtime().connect();`.
 
@@ -739,9 +745,10 @@ See [`examples/realtime_status.ts`](examples/realtime_status.ts).
 
 ## Webhooks
 
-Every job method accepts `webhook_url` (must be `https`) and `webhook_secret` (32-255 characters,
-requires `webhook_url`), a per-job HMAC secret used to sign that job's deliveries. Invalid
-combinations throw before any request is sent.
+Every job method accepts `webhook_url` (must be `https`) and `webhook_secret` (requires
+`webhook_url`), a per-job HMAC secret used to sign that job's deliveries. A secret without a URL,
+or a URL that is not `https`, throws before any request is sent; length rules are the API's (a
+value it refuses is a `ValidationError`).
 
 ```ts
 import { randomBytes } from 'node:crypto';
@@ -845,7 +852,11 @@ See [`examples/webhook_server.ts`](examples/webhook_server.ts) for a dependency-
 ## Error handling
 
 Every error thrown by the SDK extends `DeapiError` and carries `code` (the API's machine-readable
-code, or `undefined`), `statusCode`, `message` and `body` (the parsed response body).
+code, or `undefined`), `statusCode`, `message` and `body` (the parsed response body). `err.detail`
+is the message followed by every field error the API listed (`message [field: error; field: error]`;
+the API's own 422 message names only the first), for showing to a person or an LLM;
+`formatErrorDetail(message, errors)` builds the same text. Error text built from a response body is
+cut to 2000 characters.
 
 ```
 DeapiError
@@ -929,7 +940,12 @@ request is sent. An aborted `signal` rejects with the abort reason, not a `Deapi
 ## Retries
 
 Up to `maxRetries` attempts with exponential backoff (1 s, 2 s, 4 s, ... capped at 8 s). A 429
-waits for `Retry-After` (at least 1 s, at most `maxRetryAfter`).
+waits for `Retry-After` (at least 1 s) when that is at most `maxRetryAfter`; a longer `Retry-After`
+is thrown at once as `RateLimitError` (with the server's `retryAfter`), since an earlier retry would
+only be refused again. `postRateLimitRetries` caps how often a POST, PUT, PATCH or DELETE refused
+with 429 is sent again (default: `maxRetries`; `0` throws the first 429). A 429 is refused before
+processing, so a resend never charges twice; a server whose callers time out can set a small
+`maxRetryAfter` and `postRateLimitRetries: 1` to bound the wait of a paid request.
 
 | Request | Retried on |
 |---------|-----------|
@@ -1033,10 +1049,48 @@ async function generateRecorded(params: ImageGenerateParams) {
 }
 ```
 
+### Sharing the model catalogue
+
+Every client keeps its own model catalogue (fetched once, refreshed after five minutes) for the
+model-card defaults. A server that builds a client per request (one per user) can share one
+`ModelCardCache` between them, so each account's catalogue is fetched once instead of once per
+client. It keeps one catalogue per API key and `baseUrl` (stored as an HMAC, never the key itself),
+or per `modelCacheKey` (e.g. an account id; derive it only from an authenticated identity).
+
+```ts
+import { DeapiClient, ModelCardCache } from '@deapi/sdk';
+
+const cards = new ModelCardCache({ ttl: 300_000, maxEntries: 1000 });
+const clientFor = (userKey: string) => new DeapiClient({ apiKey: userKey, modelCache: cards });
+
+const models = await clientFor(key).models.cachedList();     // the cached catalogue, no request while fresh
+const flux = await clientFor(key).models.cachedGet('Flux1schnell');
+```
+
+`models.cachedList()` / `cachedGet(slug)` read that catalogue (also without a shared cache); they
+throw the fetch error when no catalogue could be loaded.
+
 ### Endpoints the SDK does not wrap yet
 
+`client.request(method, path, options)` sends a raw request to any endpoint, with the same auth,
+error mapping and retry policy as every resource method, and returns the parsed JSON body (not
+unwrapped; `{}` when empty). `path` is relative to the API prefix; a full URL, a `.` / `..` segment
+(also percent-encoded), a backslash, a query or a fragment throws (pass `params`), so the API key is
+only ever sent to `baseUrl`. Options: `json`, `data` (form fields), `files` (multipart), `params`,
+`timeout`, `signal`.
+
+```ts
+const quote = await client.request('POST', 'images/generations/price', {
+  json: { model: 'Flux1schnell', prompt: 'a cat', width: 512, height: 512, steps: 4 },
+});
+const page = await client.request('GET', 'models', { params: { page: 2 } });
+```
+
+`formBool()` and `webhookFields()` build multipart booleans and checked webhook fields for such
+requests; `isSyncTranscriptionUnavailable()` and `isWebUnavailable()` recognise their errors.
+
 `client.http` is the client's HTTP layer: same auth, error mapping and retry policy as every
-resource method.
+resource method. It also takes absolute URLs, so pass it only paths and URLs you trust.
 
 ```ts
 const usage = await client.http.get(client.http.url('account/usage'), { params: { group_by: 'day' } });

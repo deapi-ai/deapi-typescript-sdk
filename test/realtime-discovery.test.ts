@@ -22,7 +22,7 @@ const WEBSOCKET_PATH = '/api/v2/websocket';
 const DISCOVERED_ID = '00000000-0000-4000-8000-000000000000';
 const DISCOVERED_CHANNEL = `private-client.${DISCOVERED_ID}`;
 const DISCOVERED_AUTH_PATH = '/discovered/broadcasting/auth';
-const DISCOVERED_AUTH_URL = `https://auth.example.test${DISCOVERED_AUTH_PATH}`;
+const DISCOVERED_AUTH_URL = `${TEST_BASE_URL}${DISCOVERED_AUTH_PATH}`;
 const ENV_NAMES = ['DEAPI_CLIENT_ID', 'DEAPI_WS_URL', 'DEAPI_WS_APP_KEY', 'DEAPI_WS_AUTH_URL'] as const;
 
 // --------------------------------------------------------------------------- helpers
@@ -447,37 +447,34 @@ describe('discovered auth_endpoint safety', () => {
     return session;
   }
 
-  it('refuses a plain http:// endpoint when the API is https://, without sending the key there', async () => {
-    const session = withAuthEndpoint('http://auth.example.test/broadcasting/auth');
-    const err = (await session.connect().catch((e: unknown) => e)) as Error;
-    expect(err).toBeInstanceOf(RealtimeError);
-    expect(err.message).toMatch(/plain http:\/\/ while the API is https:\/\//);
-    expect(err.message).not.toContain('auth.example.test');
-    expect(mock.calls.filter((c) => c.method === 'POST')).toHaveLength(0);
-    expect(socketUrls).toHaveLength(0);
-    expect(session.state).toBe('idle');
+  const posts = (): RecordedRequest[] => mock.calls.filter((c) => c.method === 'POST');
+
+  it.each([
+    ['https:// on another host', 'https://auth.example.test/broadcasting/auth'],
+    ['plain http:// on another host', 'http://auth.example.test/broadcasting/auth'],
+    ['http:// on the API host (a scheme downgrade)', 'http://api.example.test/discovered/broadcasting/auth'],
+    ['another port of the API host', 'https://api.example.test:8443/discovered/broadcasting/auth'],
+    ['credentials in the URL', 'https://user:pw@api.example.test/discovered/broadcasting/auth'], // leak-check: allow
+  ])('ignores %s (with a warning) and authorizes at {baseUrl}/broadcasting/auth', async (_label, endpoint) => {
+    const auth = defaultAuth();
+    const session = withAuthEndpoint(endpoint);
+    await session.connect();
+    expect(auth.urls).toEqual([`${TEST_BASE_URL}${AUTH_PATH}`]);
+    expect(posts().every((c) => c.url.origin === TEST_BASE_URL)).toBe(true);
+    const message = warn.mock.calls.map((args) => String(args[0])).find((m) => m.includes('auth_endpoint'));
+    expect(message).toMatch(/not on the API's origin \(https:\/\/api\.example\.test\)/);
+    expect(message).not.toContain('auth.example.test');
+    expect(message).not.toContain('pw@');
   });
 
-  it('refuses http:// even on the API host (a scheme downgrade)', async () => {
-    const session = withAuthEndpoint(`http://api.example.test${AUTH_PATH}`);
-    await expect(session.connect()).rejects.toThrow(/plain http:\/\//);
-  });
-
-  it('stays refused on retry: the default endpoint is not used silently', async () => {
-    const session = withAuthEndpoint('http://auth.example.test/broadcasting/auth');
-    defaultAuth();
-    await expect(session.connect()).rejects.toBeInstanceOf(RealtimeError);
-    await expect(session.connect()).rejects.toBeInstanceOf(RealtimeError);
-    expect(mock.calls.filter((c) => c.method === 'POST')).toHaveLength(0);
-  });
-
-  it('accepts https:// on another origin', async () => {
+  it("accepts the API's own origin", async () => {
     const auth = discoveredAuth();
     await withAuthEndpoint(DISCOVERED_AUTH_URL).connect();
     expect(auth.urls).toEqual([DISCOVERED_AUTH_URL]);
+    expect(warn.mock.calls.map((args) => String(args[0])).filter((m) => m.includes('auth_endpoint'))).toEqual([]);
   });
 
-  it('with an http:// API: accepts http:// on the same origin, refuses another origin', async () => {
+  it('with an http:// API: accepts http:// on the same origin, ignores another origin', async () => {
     const local = makeClient(mock, { baseUrl: 'http://localhost:8000', logger: { warn: () => {}, debug: () => {} } });
     try {
       mock.on(
@@ -488,18 +485,20 @@ describe('discovered auth_endpoint safety', () => {
       );
       const same = new AuthEndpoint();
       mock.on('POST', '/local/auth', same.respond);
+      const fallback = defaultAuth();
       await local.realtime({ connectTimeout: 2000, WebSocket: recordingWebSocket() }).connect();
       expect(same.urls).toEqual(['http://localhost:8000/local/auth']);
 
       discoveryCache(local.http).now = () => Date.now() + 10 * DISCOVERY_TTL_MS; // force a fresh discovery
-      const other = local.realtime({ connectTimeout: 2000, WebSocket: recordingWebSocket() });
-      await expect(other.connect()).rejects.toThrow(/another origin than the API/);
+      await local.realtime({ connectTimeout: 2000, WebSocket: recordingWebSocket() }).connect();
+      expect(fallback.urls).toEqual([`http://localhost:8000${AUTH_PATH}`]);
+      expect(posts().some((c) => c.url.port === '9000')).toBe(false);
     } finally {
       await local.close();
     }
   });
 
-  it('an explicit authUrl is not checked and wins (even when the discovered one would be refused)', async () => {
+  it('an explicit authUrl is not checked and wins', async () => {
     const auth = new AuthEndpoint();
     mock.on('POST', '/explicit/auth', auth.respond);
     const session = withAuthEndpoint('http://auth.example.test/broadcasting/auth', client, {

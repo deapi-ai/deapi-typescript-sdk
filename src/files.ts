@@ -68,6 +68,7 @@ const MIME_TYPES: Record<string, string> = {
 };
 
 const OCTET = 'application/octet-stream';
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 
 /** Guess a MIME type from a filename's extension (`application/octet-stream` when unknown). */
 export function guessContentType(filename: string): string {
@@ -119,6 +120,15 @@ export function normalizeFile(file: FileInput, paramName = 'file'): NormalizedFi
     if (typeof inner === 'string') {
       // Same rule as above: never treat a string as a path or as content implicitly.
       return normalizeFile(inner as unknown as FileInput, paramName);
+    }
+    if (file.contentType !== undefined && file.contentType !== null) {
+      if (typeof file.contentType !== 'string') {
+        throw new TypeError(`${paramName}: contentType must be a string.`);
+      }
+      // It becomes a header line of the multipart part: no line breaks or other control characters.
+      if (CONTROL_CHARS.test(file.contentType)) {
+        throw new Error(`${paramName}: contentType must not contain control characters.`);
+      }
     }
     const filename =
       (file.filename ? basename(file.filename) : undefined) ??

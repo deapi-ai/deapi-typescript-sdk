@@ -1,5 +1,5 @@
 import { resolveConfig, type ClientConfig, type ClientOptions } from './config.js';
-import { HttpClient, type RequestCallOptions } from './http.js';
+import { HttpClient, type RequestCallOptions, type RequestOptions } from './http.js';
 import {
   downloadResult,
   downloadStream,
@@ -7,7 +7,15 @@ import {
   type DownloadResult,
   type DownloadStreamOptions,
 } from './download.js';
-import { cardCache } from './cards.js';
+import { ModelCardCache, cardCache } from './cards.js';
+import { ENDPOINTS } from './constants.js';
+import {
+  InsufficientBalanceError,
+  NotFoundError,
+  ValidationError,
+  markFeatureUnavailable,
+} from './errors.js';
+import { checkMethod, checkRelativePath } from './paths.js';
 import { Jobs } from './polling.js';
 import { Realtime, type RealtimeOptions } from './realtime/index.js';
 import { discoveryCache, parseWebSocketConfig } from './realtime/discovery.js';
@@ -26,6 +34,37 @@ import { Web } from './resources/web.js';
 import { parseBalance, type Balance } from './types/common.js';
 import type { WebSocketConfig } from './types/websocket.js';
 import { asyncDisposeSymbol, unwrapData } from './utils.js';
+
+/**
+ * Options of {@link DeapiClient.request}: a JSON body (`json`), form fields (`data`, urlencoded on
+ * their own, multipart with `files`), query parameters (`params`), and the per-call `timeout` /
+ * `signal`.
+ */
+export type ClientRequestOptions = Pick<RequestOptions, 'json' | 'data' | 'files' | 'params' | 'timeout' | 'signal'>;
+
+const SYNC_TRANSCRIPTION_PATHS: ReadonlySet<string> = new Set([ENDPOINTS.transcribe_sync, ENDPOINTS.transcribe_sync_price]);
+const WEB_PATHS: ReadonlySet<string> = new Set([
+  ENDPOINTS.web_search,
+  ENDPOINTS.web_search_price,
+  ENDPOINTS.web_contents,
+  ENDPOINTS.web_contents_price,
+]);
+
+/**
+ * Flag an error of a raw request to the synchronous transcription or web endpoints like the typed
+ * methods do, so `isSyncTranscriptionUnavailable()` / `isWebUnavailable()` recognise it. The message
+ * is left as the API sent it.
+ */
+function markRawError(err: unknown, path: string): void {
+  const endpoint = path.replace(/\/+$/, '');
+  if (SYNC_TRANSCRIPTION_PATHS.has(endpoint)) {
+    const onModel =
+      err instanceof ValidationError && !(err instanceof InsufficientBalanceError) && err.errors.model !== undefined;
+    if (err instanceof NotFoundError || onModel) markFeatureUnavailable(err, 'sync_transcription');
+  } else if (WEB_PATHS.has(endpoint) && err instanceof NotFoundError) {
+    markFeatureUnavailable(err, 'web');
+  }
+}
 
 /**
  * deAPI client.
@@ -68,6 +107,9 @@ export class DeapiClient {
   private declare readonly options: Omit<ClientOptions, 'apiKey'>;
 
   constructor(options: ClientOptions = {}) {
+    if (options.modelCache !== undefined && options.modelCache !== null && !(options.modelCache instanceof ModelCardCache)) {
+      throw new TypeError('modelCache must be a ModelCardCache');
+    }
     this.config = resolveConfig(options);
     const { apiKey: _apiKey, ...rest } = options;
     // Non-enumerable, so logging or serialising the client does not dump the options.
@@ -76,6 +118,8 @@ export class DeapiClient {
       fetch: options.fetch,
       logger: options.logger,
       onResponse: options.onResponse,
+      modelCache: options.modelCache ?? undefined,
+      modelCacheKey: options.modelCacheKey,
     });
     this.images = new Images(this.http);
     this.models = new Models(this.http);
@@ -124,6 +168,46 @@ export class DeapiClient {
       child.http.websocketDiscovery = discoveryCache(this.http);
     }
     return child;
+  }
+
+  /**
+   * Send a raw request to any deAPI endpoint and return the parsed JSON body, for endpoints the SDK
+   * has no typed method for yet.
+   *
+   * `path` is relative to the API version prefix (`'images/generations'` is sent to
+   * `{baseUrl}/api/v2/images/generations`). A full or scheme-relative URL, a `.` / `..` segment (also
+   * percent-encoded), a backslash, a control character, a query or a fragment throws `Error` (pass
+   * query parameters as `params`), so the API key is only ever sent to `baseUrl`. `method` is GET,
+   * POST, PUT, PATCH, DELETE, HEAD or OPTIONS. `json` is a JSON body; `data` (form fields) with
+   * `files` a multipart body (`files` is a mapping or a list of `[field, part]` pairs; repeat a field
+   * for `name[]`).
+   *
+   * Auth, errors and retries are those of the typed methods: an error status throws the matching
+   * {@link DeapiError} subclass, GET is retried on 429, 5xx and network errors, every other method
+   * only on 429 or a connection that was never established. An empty 2xx body returns `{}`; nothing
+   * is unwrapped (`data` stays in the result). Errors of the synchronous transcription and web
+   * endpoints are recognised by `isSyncTranscriptionUnavailable()` / `isWebUnavailable()`.
+   *
+   * @example
+   * const quote = await client.request('POST', 'images/generations/price', { json: { model, prompt, width, height } });
+   */
+  async request<T = any>(method: string, path: string, options: ClientRequestOptions = {}): Promise<T> {
+    const verb = checkMethod(method);
+    const relative = checkRelativePath(path);
+    const { json, data, files, params, timeout, signal } = options;
+    const opts: RequestOptions = {};
+    if (json !== undefined) opts.json = json;
+    if (data !== undefined) opts.data = data;
+    if (files !== undefined) opts.files = files;
+    if (params !== undefined) opts.params = params;
+    if (timeout !== undefined) opts.timeout = timeout;
+    if (signal !== undefined) opts.signal = signal;
+    try {
+      return await this.http.request<T>(verb, this.http.url(relative), opts);
+    } catch (err) {
+      markRawError(err, relative);
+      throw err;
+    }
   }
 
   /** Current account balance (ADMIN key only). */

@@ -1,4 +1,5 @@
 import type { HttpClient, RequestCallOptions } from '../http.js';
+import { pathSegment } from '../paths.js';
 import { parseUsageReport, type UsageReport } from '../types/account.js';
 import {
   parseApiKey,
@@ -77,7 +78,8 @@ export class KeysResource {
   constructor(private readonly http: HttpClient) {}
 
   private keyUrl(keyId: number | string): string {
-    return `${this.http.resolveEndpoint('keys')}/${encodeURIComponent(String(keyId))}`;
+    // One path segment of letters, digits, '-' and '_' (key ids are integers): never another endpoint.
+    return `${this.http.resolveEndpoint('keys')}/${pathSegment(keyId, 'keyId')}`;
   }
 
   /** The key sending the request (`GET /key`). Works with any key role. */

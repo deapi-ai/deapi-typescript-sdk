@@ -256,10 +256,20 @@ describe('keys', () => {
     expect(mock.last.path).toBe('/api/v2/keys/5');
   });
 
-  it('a key id is URL-encoded', async () => {
-    const mock = new MockFetch().on('GET', /\/api\/v2\/keys\//, data(KEY));
-    await makeClient(mock).keys.get('a/b');
-    expect(mock.last.url.pathname).toBe('/api/v2/keys/a%2Fb');
+  it('a key id that is not a plain id is refused before anything is sent', async () => {
+    const mock = new MockFetch().on('*', /.*/, data(KEY));
+    const client = makeClient(mock);
+    for (const bad of ['a/b', '..', '../account', '5?x=1', '5#f', '', ' 5', '%2e%2e', '1.5']) {
+      await expect(client.keys.get(bad)).rejects.toThrow(/keyId must be an id/);
+      await expect(client.keys.delete(bad)).rejects.toThrow(/keyId must be an id/);
+      await expect(client.keys.update(bad, { name: 'x' })).rejects.toThrow(/keyId must be an id/);
+      await expect(client.keys.usage(bad)).rejects.toThrow(/keyId must be an id/);
+    }
+    await expect(client.keys.get(Number.NaN)).rejects.toThrow(TypeError);
+    expect(mock.calls).toHaveLength(0);
+    await client.keys.get(42);
+    await client.keys.get('key_7-a');
+    expect(mock.calls.map((c) => c.path)).toEqual(['/api/v2/keys/42', '/api/v2/keys/key_7-a']);
   });
 });
 

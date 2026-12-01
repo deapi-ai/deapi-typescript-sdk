@@ -11,7 +11,7 @@ export type TimestampLevel = 'segment' | 'word' | 'char';
  */
 export interface TranscribeParams extends WebhookParams {
   model: string;
-  /** Return timestamps. Implied when `ts_level` or `diarize` is set. */
+  /** Return timestamps. Sent as `true` whenever `ts_level` or `diarize` is set. */
   include_ts?: boolean | undefined;
   ts_level?: TimestampLevel | (string & {}) | undefined;
   diarize?: boolean | undefined;
