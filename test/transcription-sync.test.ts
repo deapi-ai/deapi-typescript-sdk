@@ -172,7 +172,7 @@ describe('transcription.transcribeSync', () => {
     const err = await client.transcription.transcribeSync({ source_file: BYTES('a') }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(NotFoundError);
     expect(isSyncTranscriptionUnavailable(err)).toBe(true);
-    expect((err as Error).message).toMatch(/not available for this account; use the regular transcription, client\.transcription\.create\(\)/);
+    expect((err as Error).message).toMatch(/not available for this request; use the regular transcription, client\.transcription\.create\(\)/);
     expect(mock.calls).toHaveLength(1);
   });
 

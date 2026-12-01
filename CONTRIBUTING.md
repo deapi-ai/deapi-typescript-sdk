@@ -11,7 +11,8 @@ cd deapi-typescript-sdk
 npm ci
 ```
 
-Node.js 20 or newer. The SDK has zero runtime dependencies; please keep it that way.
+Node.js 22.18 or newer for development (vitest and tsup need it). The published package
+supports Node.js 20.16+ and has zero runtime dependencies; please keep it that way.
 
 ## Before opening a pull request
 

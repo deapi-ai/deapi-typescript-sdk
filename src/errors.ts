@@ -145,14 +145,14 @@ export interface RateLimitErrorOptions extends DeapiErrorOptions {
   limitType?: string;
 }
 
-/** Marks errors that mean "this limited-availability feature is not available for this account". */
+/** Marks errors that mean "this feature is not available" (for this account or request). */
 const FEATURE_UNAVAILABLE = Symbol.for('deapi.featureUnavailable');
 
-/** Limited-availability features whose "not available for this account" errors are flagged. */
+/** Features whose "not available" errors are flagged. */
 export type LimitedFeature = 'sync_transcription' | 'web';
 
 /**
- * Flag `err` as "`feature` is not available for this account".
+ * Flag `err` as "`feature` is not available".
  * @internal
  */
 export function markFeatureUnavailable<T extends DeapiError>(err: T, feature: LimitedFeature): T {
@@ -176,9 +176,8 @@ export function isWebUnavailable(err: unknown): boolean {
 
 /**
  * True when an error thrown by `transcribeSync()` / `transcribeSyncPrice()` means fast
- * (synchronous) transcription is not available for this account: a 404, or a 422 on `model`.
- * Synchronous transcription is in limited availability; accounts without access get a 404 or a
- * 422 on `model`. Fall back to the async `transcription.create()` in that case.
+ * (synchronous) transcription is not available for this request: a 404, or a 422 on `model`.
+ * Fall back to the async `transcription.create()` in that case.
  *
  * The error itself stays a {@link NotFoundError} / {@link ValidationError}, so existing handlers
  * keep working. Errors from other methods never match.

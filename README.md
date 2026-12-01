@@ -391,8 +391,8 @@ Accepted formats: AAC, MP3, MP4/M4A, OGG, WAV, WebM and FLAC, including browser 
 too long or an unreadable file is a `ValidationError` with `errors.source_file`: its message is the
 API's (it states the current limit) plus a pointer to `create()`.
 
-Synchronous transcription is in limited availability; accounts without access get a 404 or a 422
-on `model`. `isSyncTranscriptionUnavailable(err)` recognises both, and the error stays a
+A 404 or a 422 on `model` means synchronous transcription is not available for that request.
+`isSyncTranscriptionUnavailable(err)` recognises both, and the error stays a
 `NotFoundError` / `ValidationError`.
 
 ### Chat (LLMs)

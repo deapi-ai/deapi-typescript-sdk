@@ -22,7 +22,8 @@ Never `git push` or `npm publish` unless the user explicitly asks.
 ## Conventions
 
 - Zero runtime dependencies. Uses global `fetch`, `FormData`, `Blob`, `WebSocket` (injectable).
-- Node >= 20.16. No Node built-in imports in the build (`npm run check:runtime`). Dual ESM + CJS build via tsup; tests via vitest; `npm run typecheck` must pass.
+- Node >= 20.16 for the published package; development (vitest, tsup) needs Node >= 22.18, and CI
+  checks the built files on Node 20 (`scripts/smoke-dist.mjs`). No Node built-in imports in the build (`npm run check:runtime`). Dual ESM + CJS build via tsup; tests via vitest; `npm run typecheck` must pass.
 - Request parameters keep the API wire names (snake_case: `negative_prompt`, `webhook_url`), like
   the API docs. Client options, method names and helper options are camelCase
   (`apiKey`, `generatePrice`, `job.wait({ pollInterval })`).

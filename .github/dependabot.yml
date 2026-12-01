@@ -21,3 +21,7 @@ updates:
         update-types: [minor, patch]
       npm-major:
         update-types: [major]
+    ignore:
+      # tsup cannot build the type declarations with TypeScript 7 yet (no compiler API).
+      - dependency-name: typescript
+        versions: [">=7"]
