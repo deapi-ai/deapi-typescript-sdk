@@ -55,7 +55,7 @@ const LONGER_AUDIO_PRICE_HINT =
   'Fast transcription is for short audio clips; for longer audio quote the regular transcription, ' +
   'client.transcription.createPrice().';
 const UNAVAILABLE_HINT =
-  '(fast transcription is not available for this account; use the regular transcription, ' +
+  '(fast transcription is not available for this request; use the regular transcription, ' +
   'client.transcription.create())';
 
 /** Parameters of {@link Transcription.transcribeSync}. */
@@ -181,7 +181,7 @@ function buildSyncPrice(params: TranscribeSyncPriceParams): PostOptions {
 }
 
 /**
- * Make fast-transcription API errors self-explanatory: flag "not available for this account" (a
+ * Make fast-transcription API errors self-explanatory: flag "not available for this request" (a
  * 404, or a 422 on `model`) for {@link isSyncTranscriptionUnavailable}, and point a rejected file
  * or duration (the API's message states the current limit) to the regular transcription. The error
  * keeps its class and the API's message.
@@ -303,9 +303,9 @@ export class Transcription {
    * rejects as too long comes back as a `ValidationError` with the API's message (which states the
    * current limit) plus a pointer to `create()`.
    *
-   * Synchronous transcription is in limited availability; accounts without access get a 404 or a
-   * 422 on `model` (recognise them with `isSyncTranscriptionUnavailable(err)`). The model detects the
-   * language itself (there is no `lang` parameter) and returns it as `language`.
+   * A 404 or a 422 on `model` means synchronous transcription is not available for that request
+   * (recognise them with `isSyncTranscriptionUnavailable(err)`). The model detects the language
+   * itself (there is no `lang` parameter) and returns it as `language`.
    *
    * - `model`: defaults to {@link SYNC_TRANSCRIPTION_MODEL}.
    * - `include_ts`: return timestamped `segments`. Implied when `ts_level` is set.

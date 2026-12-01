@@ -1,6 +1,6 @@
 {
   "name": "@deapi/sdk",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Official TypeScript / JavaScript SDK for deAPI (distributed AI inference) for Node.js, Deno, Bun, edge runtimes and browsers",
   "license": "MIT",
   "author": "deAPI Team",

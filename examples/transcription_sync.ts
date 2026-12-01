@@ -4,8 +4,8 @@
  * client.transcription.create() (examples/transcription.ts). The transcript comes back in the HTTP
  * response (no job, no polling).
  *
- * Synchronous transcription is in limited availability; accounts without access get a 404 or a
- * 422 on `model`. This example then falls back to the async endpoint.
+ * A 404 or a 422 on `model` means synchronous transcription is not available for that request.
+ * This example then falls back to the async endpoint.
  *
  * Usage:
  *   export DEAPI_API_KEY="sk-dp-<id>-<secret>"
@@ -39,7 +39,7 @@ try {
   }
 } catch (err) {
   if (isSyncTranscriptionUnavailable(err)) {
-    console.log('Fast transcription is not available for this account; using the regular transcription.');
+    console.log('Fast transcription is not available for this request; using the regular transcription.');
     const job = await client.transcription.create({
       source_file: audio,
       model: 'WhisperLargeV3Ct2',

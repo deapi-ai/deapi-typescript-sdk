@@ -443,12 +443,12 @@ Errors (the usual classes, see [Errors](#errors)):
 | Error | Cause |
 |-------|-------|
 | `ValidationError` with `errors.source_file` | Clip too long (the API's message states the limit), empty, unreadable, wrong type or too large; the message also points to `create()` |
-| `NotFoundError` (404), or `ValidationError` with `errors.model` | Fast transcription is not available for this account |
+| `NotFoundError` (404), or `ValidationError` with `errors.model` | Fast transcription is not available for this request |
 | `InsufficientBalanceError` | Account out of credit |
 | `RateLimitError` | Rate limited (shares the transcription limit); 429s are retried |
 
-Synchronous transcription is in limited availability; accounts without access get a 404 or a 422
-on `model`. `isSyncTranscriptionUnavailable(err)` returns `true` for both, so you can fall back to
+A 404 or a 422 on `model` means synchronous transcription is not available for that request.
+`isSyncTranscriptionUnavailable(err)` returns `true` for both, so you can fall back to
 `create()`. Like other uploads, the request is not resent after a timeout or a 5xx.
 
 ### `getTranscript()`
