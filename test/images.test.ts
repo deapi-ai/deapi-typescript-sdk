@@ -142,11 +142,11 @@ describe('images.generate', () => {
     expect(mock.calls).toHaveLength(0);
   });
 
-  it('rejects a short webhook_secret', async () => {
-    const client = makeClient(new MockFetch());
-    await expect(
-      client.images.generate({ prompt: 'cat', model: 'm', webhook_url: HOOK, webhook_secret: 'short' }),
-    ).rejects.toThrow('32');
+  it('leaves the webhook_secret length to the API (a short one is sent)', async () => {
+    const mock = new MockFetch().on('POST', 'images/generations', submitted());
+    const client = makeClient(mock);
+    await client.images.generate({ prompt: 'cat', model: 'm', webhook_url: HOOK, webhook_secret: 'short' });
+    expect(mock.last.json).toMatchObject({ webhook_url: HOOK, webhook_secret: 'short' });
   });
 
   it('job.status() polls /jobs/{id}', async () => {

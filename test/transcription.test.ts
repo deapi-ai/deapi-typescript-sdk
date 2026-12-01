@@ -130,13 +130,17 @@ describe('transcription.create', () => {
     expect(mock.last.json).toEqual({ source_url: 'https://example.com/a.mp3', model: 'WhisperLargeV3Ct2' });
   });
 
-  it('keeps an explicit include_ts: false', async () => {
-    const mock = new MockFetch().on('POST', 'audio/transcriptions', submitted());
+  it('keeps an explicit include_ts: false, but ts_level / diarize always send include_ts: true', async () => {
+    const mock = new MockFetch().on('POST', /audio\/transcriptions/, submitted()).on('POST', /price$/, priced());
     const client = makeClient(mock);
     await client.transcription.create({ model: 'm', source_url: 'https://example.com/a', include_ts: false });
     expect(mock.last.json.include_ts).toBe(false);
     await client.transcription.create({ model: 'm', source_url: 'https://example.com/a', include_ts: false, diarize: true });
-    expect(mock.last.json).toMatchObject({ include_ts: false, diarize: true });
+    expect(mock.last.json).toMatchObject({ include_ts: true, diarize: true });
+    await client.transcription.create({ model: 'm', source_url: 'https://example.com/a', include_ts: false, ts_level: 'word' });
+    expect(mock.last.json).toMatchObject({ include_ts: true, ts_level: 'word' });
+    await client.transcription.createPrice({ model: 'm', duration_seconds: 10, include_ts: false, diarize: true });
+    expect(mock.last.json).toMatchObject({ include_ts: true, diarize: true });
   });
 
   it('encodes booleans as 1 / 0 in a multipart body', async () => {
@@ -183,10 +187,10 @@ describe('transcription.create', () => {
       client.transcription.create({
         model: 'm',
         source_url: 'https://example.com/a',
-        webhook_url: 'https://example.com/x',
-        webhook_secret: 'short',
+        webhook_url: 'http://example.com/x',
+        webhook_secret: SECRET,
       }),
-    ).rejects.toThrow('32-255');
+    ).rejects.toThrow('must use https');
     expect(mock.calls).toHaveLength(0);
   });
 

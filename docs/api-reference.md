@@ -49,7 +49,10 @@ const client = new DeapiClient({
   maxRetries?: number,             // retry attempts (default 3), see "Retry policy"
   apiVersion?: string,             // falls back to DEAPI_API_VERSION (only "v2" is accepted, default)
   fillModelDefaults?: boolean,     // falls back to DEAPI_FILL_MODEL_DEFAULTS (default on)
-  maxRetryAfter?: number,          // cap on a 429 Retry-After sleep in ms (default 60 000)
+  maxRetryAfter?: number,          // longest 429 Retry-After waited out, in ms (default 60 000); longer: thrown at once
+  postRateLimitRetries?: number,   // resends of a POST / PUT / PATCH / DELETE refused with 429 (default: maxRetries)
+  modelCache?: ModelCardCache,     // model catalogue cache shared by many clients (default: one per client)
+  modelCacheKey?: string,          // its key instead of the API key, e.g. an authenticated account id
   fetch?: FetchLike,               // custom fetch (default globalThis.fetch)
   defaultHeaders?: Record<string, string>, // extra headers on every API request
   logger?: Logger,                 // { warn(msg, ...args), debug?(msg, ...args) }, default console
@@ -59,7 +62,8 @@ const client = new DeapiClient({
 ```
 
 The constructor throws `Error` for a missing (or explicitly empty) API key, a `baseUrl` that is not
-a plain http(s) URL, a negative `timeout` / `maxRetries` / `maxRetryAfter`, an `apiVersion` other
+a plain http(s) URL, a negative `timeout` / `maxRetries` / `maxRetryAfter` / `postRateLimitRetries`,
+an empty `modelCacheKey` (a `modelCache` that is not a `ModelCardCache` is a `TypeError`), an `apiVersion` other
 than `v2`, or when it runs in a browser or web worker without `dangerouslyAllowBrowser: true`
 (there the key is visible to the user; acceptable only when the user supplies their own key).
 
@@ -117,11 +121,12 @@ applies its own defaults. If the catalogue cannot be fetched, the SDK logs a war
 - Every job method resolves to a [`Job`](#job-polling) and has a `...Price` counterpart resolving to
   `PriceResult`. Price methods take the same model parameters (not `webhook_*`). The
   `enhance_prompt` fee is billed on the job and is **not** included in a price quote.
-- **Webhook parameters** on every job method: `webhook_url?: string` (must be `https`, at most 2048
-  characters) and `webhook_secret?: string` (32-255 characters, requires `webhook_url`). The secret
-  is a per-job HMAC key used to sign that job's deliveries; verify with
-  [`constructEvent`](#webhook-utilities). Invalid combinations throw `Error` before any request is
-  sent.
+- **Webhook parameters** on every job method: `webhook_url?: string` (must be `https`) and
+  `webhook_secret?: string` (requires `webhook_url`). The secret is a per-job HMAC key used to sign
+  that job's deliveries; verify with [`constructEvent`](#webhook-utilities). A secret without a URL
+  or a URL that is not `https` throws `Error` before any request is sent; length rules are the
+  API's (a value it refuses is a `ValidationError`). `webhookFields(url, secret)` applies the same
+  checks for requests built by hand.
 - `undefined` and `null` parameters are not sent.
 - Responses are plain objects with the API's snake_case field names. Unknown fields are kept.
 
@@ -278,6 +283,10 @@ const job = await client.video.generate({
 });
 ```
 
+`generatePrice()` takes what the quote endpoint takes: `model`, `width`, `height`, `frames`, `fps`,
+`steps`, `guidance` (filled from the card exactly as for `generate()`). `prompt`, `seed` and
+`negative_prompt` are still accepted (deprecated) but not sent; they do not change the price.
+
 ### `animate()` / `animatePrice()`
 
 Image-to-video. Two input modes, pick one:
@@ -306,13 +315,14 @@ const job = await client.video.animate({
 
 List order binds files to prompt tags: `ref_images[0]` is `<Picture 1>`, `ref_videos[0]` is
 `<Video 1>`, `ref_audios[0]` is `<Audio 1>` (`<Audio 2>` if the reference video has its own audio
-track). Numbering is independent per type. Limits come from the model card (`max_ref_images`,
-`max_ref_videos`, `max_ref_audios`, `max_ref_files`); the API never accepts more than 9 images, 1
-video or 3 audios. Throws `Error` for mixed modes, audio-only references or no image source.
+track). Numbering is independent per type. How many references a model takes is on its card
+(`max_ref_images`, `max_ref_videos`, `max_ref_audios`, `max_ref_files`); every file is sent and the
+API checks the counts (a 422 states its limit). Throws `Error` for mixed modes, audio-only
+references or no image source.
 
 `animatePrice()`: `model`, `width`, `height`, `frames`, `fps`, `steps`, `guidance`, plus the
-*counts* `ref_images_count` (0-9), `ref_videos_count` (0-1), `ref_audios_count` (0-3). More than 2
-reference images apply a x2 multiplier, any reference video x3 (highest wins).
+*counts* `ref_images_count`, `ref_videos_count`, `ref_audios_count` (reference images and videos
+can raise the price; the API checks the counts).
 
 ### `generateFromAudio()` / `generateFromAudioPrice()`
 
@@ -368,8 +378,12 @@ interface VideoEvent {
 await client.video.upscale({ video: FileInput, model: string, scale?: number, webhook_url?, webhook_secret? }): Promise<Job>
 ```
 
-`scale` applies to models whose card has a `scale` range (FlashVSR_Tiny: 2-4). `upscalePrice()`
-takes `model` plus `video` **or** `width` + `height` + `duration` (seconds).
+`scale` is the upscale factor. A model whose card has a `min_scale` / `max_scale` range requires it;
+left unset, the card's default factor is sent, else the smallest of the range (the low end, or the
+upper end when only that is listed). A model without a range has a fixed factor and gets no
+`scale` (it refuses one: the API's 422). `upscalePrice()` takes `model` plus `video` **or**
+`width` + `height` + `duration` (seconds), and fills `scale` the same way, so the quote is for the
+factor the job will use.
 
 To replace a character in a video, use `animate()` with the character as `ref_images` and the
 source motion as `ref_videos`.
@@ -387,7 +401,7 @@ const job = await client.transcription.create({
   model: string,
   source_url?: string,                 // exactly one of source_url / source_file
   source_file?: FileInput,
-  include_ts?: boolean,                // implied by ts_level / diarize
+  include_ts?: boolean,                // sent as true whenever ts_level or diarize is set
   ts_level?: string,                   // "segment" | "word" | "char" (per model card timestamp_levels)
   diarize?: boolean,                   // label speakers (models with supports_diarization)
   lang?: string,                       // ISO code; unset or "auto" = detect
@@ -415,7 +429,7 @@ URLs). The language is detected (no `lang` parameter) and returned as `language`
 const result: SyncTranscription = await client.transcription.transcribeSync({
   source_file: FileInput,              // short clip; AAC, MP3, MP4/M4A, OGG, WAV, WebM, FLAC
   model?: string,                      // default SYNC_TRANSCRIPTION_MODEL ('FluidSpeechPro')
-  include_ts?: boolean,                // implied by ts_level
+  include_ts?: boolean,                // sent as true whenever ts_level is set
   ts_level?: 'segment' | 'word',       // default 'segment'
 }, options?: RequestCallOptions);
 
@@ -707,7 +721,38 @@ const response: ModelsResponse = await client.models.list({
 
 const models: ModelInfo[] = await client.models.listAll({ inference_types?, tags?, sort? });
 const model = await client.models.get(slug: string); // ModelInfo | undefined
+
+// From the client's model cache (the catalogue used for model-card defaults): no request while fresh
+const cached: ModelInfo[] = await client.models.cachedList({ signal? });
+const one = await client.models.cachedGet(slug: string, { signal? }); // ModelInfo | undefined
 ```
+
+`cachedList()` / `cachedGet()` read the catalogue the client keeps for model-card defaults (or the
+one in its shared `modelCache`), fetched on first use and refreshed after the cache's `ttl`. A slug
+missing from a catalogue older than `missCooldown` fetches it again once. They throw the fetch error
+(a fresh copy per call, without its `cause`) when no catalogue could be loaded; a stale catalogue is
+returned when a refresh fails. Treat the models as read-only.
+
+### `ModelCardCache`
+
+```ts
+const cards = new ModelCardCache({
+  ttl?: number,            // ms a catalogue is used before it is fetched again (default 300 000)
+  missCooldown?: number,   // a missing slug refetches a catalogue at least this old (default 30 000)
+  retryCooldown?: number,  // ms before a failed fetch is tried again (default 60 000)
+  maxEntries?: number,     // catalogues kept, least recently used evicted first (default 1000)
+  maxUnconfirmed?: number, // keys whose catalogue has not loaded yet, kept apart (default 256)
+});
+const client = new DeapiClient({ apiKey: userKey, modelCache: cards, modelCacheKey?: accountId });
+cards.size;    // catalogues loaded
+cards.clear(); // forget them all
+```
+
+Shared by many clients (e.g. one client per user on a server), it fetches each account's catalogue
+once. One catalogue per API key and `baseUrl`, or per `modelCacheKey` when given (derive it only from
+an authenticated identity: clients with the same one share the catalogue and its fetch-failure
+state). Keys are stored as an HMAC under a random secret of the cache, never as given, so it needs
+WebCrypto (`globalThis.crypto.subtle`). One fetch per key runs at a time.
 
 `ModelInfo` has `name`, `slug`, `inference_types`, `status`, `tags`, `info` (with `limits`,
 `features`, `defaults`), `loras`, `languages`, plus computed getters `limits`, `features` and
@@ -720,7 +765,7 @@ const model = await client.models.get(slug: string); // ModelInfo | undefined
 Resume or inspect a job by id, for example after a `JobTimeoutError`.
 
 ```ts
-const job = client.jobs.get(requestId);           // Job handle, no HTTP request
+const job = client.jobs.get(requestId);           // Job handle, no HTTP request (an id of letters, digits, - and _)
 const result = await client.jobs.status(requestId); // poll once -> JobResult
 const final = await client.jobs.get(requestId).wait();
 ```
@@ -886,12 +931,11 @@ created; the value is not echoed in the error).
 every connect and reconnect, so point it only at a server you trust, such as your own proxy in
 front of the deAPI API. No other request of the session goes there.
 
-A **discovered** `auth_endpoint` must be `https://`, or on exactly the origin of `baseUrl` (for
-example a local `http://` development API). A plain `http://` endpoint for an `https://` API, or an
-`http://` endpoint on another origin, makes `connect()` throw `RealtimeError` before the API key is
-sent anywhere (the value is not echoed); the session stays `idle` and unconfigured. Pass `authUrl`
-to choose the endpoint explicitly; explicit values are not restricted. The Python SDK has no such
-check.
+A **discovered** `auth_endpoint` is used only when it is on the API's own origin (scheme, host and
+port of `baseUrl`, so `https://` unless the API itself is `http://`, e.g. a local development API).
+Any other is ignored with a warning (the value is not echoed) and `{baseUrl}/broadcasting/auth` is
+used, so the API key never goes to another origin. Pass `authUrl` to choose the endpoint
+explicitly; explicit values are not restricted.
 
 `onStateChange` is called on every transition, including `reconnecting -> connected`. It may be
 async (it is not awaited); a callback that throws or rejects is logged with `logger.warn` and
@@ -981,12 +1025,12 @@ or the client ID: a channel name echoed by the server reads `private-client.***`
 
 ```ts
 interface JobResult {
-  status: 'pending' | 'processing' | 'done' | 'error';
+  status: 'pending' | 'processing' | 'done' | 'error'; // "failed" is read as "error"; other values kept as is
   preview?: string | null;
   result_url?: string | null;
   results_alt_formats?: Record<string, unknown> | null; // { jpg: '...', webp: '...' }
   result?: string | null;                 // inline result (return_result_in_response: true)
-  progress?: number | null;               // 0-100
+  progress?: number | null;               // 0-100; null when the response has none
   error_code?: string | null;             // on failure: WORKER_TIMEOUT | WORKER_ERROR | PROCESSING_ERROR
   error_reason?: string | null;
   retryable?: boolean | null;
@@ -1057,7 +1101,7 @@ const InferenceType = { TXT2IMG: 'txt2img', IMG2IMG: 'img2img', TXT2AUDIO: 'txt2
 Import everything from the package root: `import { ... } from '@deapi/sdk'`.
 
 ```
-DeapiError                              // .message  .statusCode  .body  .code  .cause
+DeapiError                              // .message  .detail  .statusCode  .body  .code  .cause
 ├── AuthenticationError                 // 401  missing_key | invalid_key | key_expired | key_revoked
 ├── PaymentRequiredError                // 402
 │   └── KeyLimitExceededError           // 402  key_limit_exceeded - the KEY's spend limit
@@ -1083,7 +1127,8 @@ DeapiError                              // .message  .statusCode  .body  .code  
 |----------|---------|
 | `code` | Machine-readable code from the API body (`undefined` if absent) |
 | `statusCode` | HTTP status (`undefined` for `NetworkError` / `JobTimeoutError`) |
-| `message` | Human-readable message |
+| `message` | Human-readable message (cut to 2000 characters when built from a response body) |
+| `detail` | `message` followed by every field error the API listed: `message [field: error; field: error]` (the API's 422 message names only the first); `formatErrorDetail(message, errors)` builds the same text |
 | `body` | Parsed response body, if any |
 | `name` | The class name, e.g. `"RateLimitError"` |
 
@@ -1152,7 +1197,9 @@ rejects with the abort reason.
 ### Retry policy
 
 Up to `maxRetries` attempts with exponential backoff (1 s, 2 s, 4 s, ... capped at 8 s). A 429
-waits for `Retry-After` (at least 1 s, at most `maxRetryAfter`).
+waits for `Retry-After` (at least 1 s) when that is at most `maxRetryAfter`; a longer one is thrown
+at once as `RateLimitError` (`retryAfter` holds the server's value). `postRateLimitRetries` caps the
+429 resends of a POST, PUT, PATCH or DELETE (default: `maxRetries`; `0` throws the first 429).
 
 | Request | Retried on |
 |---------|-----------|
@@ -1258,8 +1305,36 @@ real type. A bare `string` throws `TypeError`.
 
 ## Low-level HTTP
 
+### `client.request()`
+
+```ts
+const body = await client.request<T>(method: string, path: string, {
+  json?: unknown,                       // JSON body
+  data?: Record<string, FormValue>,     // form fields (urlencoded; multipart with files)
+  files?: RequestFiles,                 // { field: part } or [field, part][] (repeat a field for name[])
+  params?: Record<string, QueryValue>,  // query string
+  timeout?: number, signal?: AbortSignal,
+}?): Promise<T>;
+```
+
+A raw request to any endpoint (for endpoints the SDK has no typed method for yet), with the typed
+methods' auth, error mapping and retry policy. `path` is relative to the API prefix
+(`'images/generations'`); a full or scheme-relative URL, a `.` / `..` segment (also as `..;x` or
+percent-encoded), a backslash, a control character, a query or a fragment throws `Error` before
+anything is sent, so the API key only goes to `baseUrl`. `method` is GET, POST, PUT, PATCH, DELETE,
+HEAD or OPTIONS (`Error` otherwise). Returns the parsed JSON body as is (`{}` when empty). Errors of
+the synchronous transcription and web endpoints are recognised by `isSyncTranscriptionUnavailable()`
+/ `isWebUnavailable()`. A file part's `contentType` with a line break or another control character
+throws `Error`.
+
+Helpers for such requests: `formBool(value)` (`'1'` / `'0'`, the multipart boolean the API
+accepts) and `webhookFields(url, secret)` (the checked webhook fields of a job).
+
+### `client.http`
+
 `client.http` is the `HttpClient` every resource uses: auth headers, error mapping and the retry
-policy above. Use it for endpoints the SDK does not wrap yet.
+policy above. It also accepts absolute URLs, so give it only paths and URLs you trust; prefer
+`client.request()` for paths that come from elsewhere.
 
 ```ts
 client.http.url(path: string): string                  // `${baseUrl}/api/v2/${path}`

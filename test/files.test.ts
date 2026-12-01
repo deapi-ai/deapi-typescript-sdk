@@ -233,7 +233,7 @@ describe('low-level multipart files (client.http)', () => {
       { status: 429, headers: { 'Retry-After': '1' }, json: { message: 'slow down' } },
       OK,
     );
-    const client = makeClient(mock, { maxRetryAfter: 10 });
+    const client = makeClient(mock, { maxRetryAfter: 1_000 });
     await client.http.post(URL, { data: { model: 'm' }, files: { image: ['a.png', bytes('PNGDATA-RETRY'), 'image/png'] } });
     expect(mock.calls).toHaveLength(2);
     for (const call of mock.calls) {

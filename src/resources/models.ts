@@ -1,4 +1,4 @@
-import { MAX_PAGES } from '../cards.js';
+import { MAX_PAGES, catalogue } from '../cards.js';
 import type { HttpClient, QueryValue, RequestCallOptions } from '../http.js';
 import { parseModelsResponse, type ModelInfo, type ModelsResponse } from '../types/common.js';
 
@@ -95,5 +95,27 @@ export class Models {
   /** Find a model by slug in the full catalogue, or `undefined` if not available. */
   async get(slug: string, options: RequestCallOptions = {}): Promise<ModelInfo | undefined> {
     return (await this.listAll({}, options)).find((m) => m.slug === slug);
+  }
+
+  /**
+   * Every model of the account from the client's model cache: the catalogue used for model-card
+   * defaults, fetched on first use and refreshed after the cache's `ttl` (no request while it is
+   * fresh). Clients sharing a `ModelCardCache` share it. Throws the fetch error when no
+   * catalogue could be loaded; a stale one is returned when a refresh fails. Treat the models as
+   * read-only. `options.signal` stops waiting for a fetch (the fetch itself goes on for other callers).
+   */
+  async cachedList(options: Pick<RequestCallOptions, 'signal'> = {}): Promise<ModelInfo[]> {
+    const cache = await catalogue(this.http, undefined, options.signal);
+    return [...cache.modelInfos(this.http).values()];
+  }
+
+  /**
+   * A model by slug from the client's model cache, or `undefined` if the account does not have it.
+   * A slug missing from a catalogue older than the cache's `missCooldown` fetches it again once, so
+   * a model the account just gained is found. Errors as {@link cachedList}.
+   */
+  async cachedGet(slug: string, options: Pick<RequestCallOptions, 'signal'> = {}): Promise<ModelInfo | undefined> {
+    const cache = await catalogue(this.http, slug, options.signal);
+    return cache.modelInfos(this.http).get(slug);
   }
 }

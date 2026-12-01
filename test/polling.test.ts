@@ -123,10 +123,17 @@ describe('Job', () => {
     expect(JSON.stringify(job)).toBe('{"request_id":"job-123"}');
   });
 
-  it('the request id is URL-encoded in the status path', async () => {
-    const mock = new MockFetch().on('GET', /\/api\/v2\/jobs\//, status({ status: 'done' }));
-    await makeClient(mock).jobs.status('a/b');
-    expect(mock.last.url.pathname).toBe('/api/v2/jobs/a%2Fb');
+  it('a request id that is not a plain id is refused before anything is sent', async () => {
+    const mock = new MockFetch().on('GET', /.*/, status({ status: 'done' }));
+    const client = makeClient(mock);
+    for (const bad of ['a/b', '..', '.', '../keys/5', 'r?x=1', 'r#f', '', '%2e%2e', 'r\n']) {
+      expect(() => client.jobs.get(bad)).toThrow(/requestId must be an id/);
+      await expect(client.jobs.status(bad)).rejects.toThrow(/requestId must be an id/);
+      expect(() => new Job(bad, client.http)).toThrow(/requestId must be an id/);
+    }
+    expect(mock.calls).toHaveLength(0);
+    await client.jobs.status('3fa85f64-5717-4562-b3fc-2c963f66afa6');
+    expect(mock.last.url.pathname).toBe('/api/v2/jobs/3fa85f64-5717-4562-b3fc-2c963f66afa6');
   });
 
   it('accepts an unwrapped status body', async () => {
@@ -192,9 +199,10 @@ describe('JobResult / PriceResult / Balance parsing', () => {
     expect(r.brand_new).toBe(7);
   });
 
-  it('a minimal result defaults progress to 0', () => {
+  it('a minimal result has progress null (no progress reported), not 0', () => {
     const r = parseJobResult({ status: 'pending' });
-    expect(r.progress).toBe(0);
+    expect(r.progress).toBeNull();
+    expect(parseJobResult({ status: 'pending', progress: 0 }).progress).toBe(0);
     expect(r.error_code).toBeUndefined();
     expect(r.prompt_boost).toBeUndefined();
   });

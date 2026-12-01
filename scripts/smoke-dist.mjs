@@ -50,6 +50,23 @@ try {
     const signature = `sha256=${createHmac('sha256', 'whsec').update(`${timestamp}.${payload}`).digest('hex')}`;
     sdk.verifySignature({ payload, signature, timestamp, secret: 'whsec' });
     await sdk.verifySignatureAsync({ payload, signature, timestamp, secret: 'whsec' });
+
+    // A shared model catalogue cache (HMAC keys through WebCrypto): two clients, one catalogue fetch.
+    let catalogueFetches = 0;
+    const modelsFetch = async () => {
+      catalogueFetches++;
+      return new Response(JSON.stringify({ data: [{ slug: 'm1', info: {} }], meta: { last_page: 1 } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+    const modelCache = new sdk.ModelCardCache();
+    for (let i = 0; i < 2; i++) {
+      const shared = new sdk.DeapiClient({ apiKey: 'test-key-123', baseUrl: 'https://api.example.test', fetch: modelsFetch, modelCache });
+      const models = await shared.models.cachedList();
+      if (models.length !== 1 || models[0].slug !== 'm1') throw new Error(`${name}: cachedList() returned ${JSON.stringify(models)}`);
+    }
+    if (catalogueFetches !== 1) throw new Error(`${name}: the shared model cache fetched ${catalogueFetches} times`);
   }
 } finally {
   rmSync(dir, { recursive: true, force: true });

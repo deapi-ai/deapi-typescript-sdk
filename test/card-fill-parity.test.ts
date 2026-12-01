@@ -4,7 +4,7 @@
  * requested language.
  */
 import { describe, expect, it } from 'vitest';
-import { IMAGE_EDIT_KEYS, IMAGE_KEYS, MUSIC_KEYS, MUSIC_PRICE_KEYS, TTS_KEYS, VIDEO_KEYS } from '../src/cards.js';
+import { IMAGE_EDIT_KEYS, IMAGE_KEYS, MUSIC_KEYS, MUSIC_PRICE_KEYS, TTS_KEYS, UPSCALE_KEYS, VIDEO_KEYS } from '../src/cards.js';
 import type { DeapiClient } from '../src/index.js';
 import { MockFetch, formFields, makeClient, priced, submitted, type RecordedRequest } from './helpers.js';
 
@@ -123,9 +123,33 @@ const MINIMAX_MUSIC = {
     limits: { min_steps: 30, max_steps: 30, min_guidance: 1.7, max_guidance: 1.7, min_duration: 20, max_duration: 300 },
   },
 };
+const UPSCALE_LIMITS = { max_side: 1344, min_side: 128, max_width: 1344, min_width: 128, max_video_duration_seconds: 11 };
+const FLASHVSR = {
+  slug: 'FlashVSR_Tiny',
+  inference_types: ['vid-upscale'],
+  info: { limits: { ...UPSCALE_LIMITS, min_scale: 2, max_scale: 4 } },
+};
+const FLASHVSR_DEFAULT = {
+  slug: 'FlashVSR_Default',
+  inference_types: ['vid-upscale'],
+  info: { defaults: { scale: 3 }, limits: { ...UPSCALE_LIMITS, min_scale: 2, max_scale: 4 } },
+};
+const ONLY_MAX = { slug: 'Upscale_OnlyMax', inference_types: ['vid-upscale'], info: { limits: { min_scale: null, max_scale: 4 } } };
+const REALESRGAN_VID = {
+  slug: 'RealESRGAN_Vid_x2',
+  inference_types: ['vid-upscale'],
+  info: { limits: { ...UPSCALE_LIMITS, min_scale: null, max_scale: null } },
+};
+const TTS_NO_LANG_DEFAULT = {
+  slug: 'Tts_NoLangDefault',
+  inference_types: ['txt2audio'],
+  info: { defaults: { voice: 'v_default', format: 'mp3' }, features: { supports_custom_voice: true } },
+  languages: [{ slug: 'en', voices: [{ slug: 'v_en' }] }],
+};
 const CATALOGUE = [
   [FLUX_KLEIN, GPT_IMAGE, QWEN_EDIT, LTX, VEO],
   [KOKORO, QWEN_TTS, QWEN_DESIGN, ACE_TURBO, MINIMAX_MUSIC],
+  [FLASHVSR, FLASHVSR_DEFAULT, ONLY_MAX, REALESRGAN_VID, TTS_NO_LANG_DEFAULT],
 ];
 
 function setup(): { client: DeapiClient; mock: MockFetch } {
@@ -286,5 +310,57 @@ describe('a TTS voice belongs to the requested language', () => {
     const { client, mock } = setup();
     await client.audio.synthesizePrice({ count_text: 100, model: KOKORO.slug, lang: 'fr-fr' });
     expect(mock.last.json).toMatchObject({ lang: 'fr-fr', voice: 'ff_siwis' });
+  });
+});
+
+describe('video upscale: scale from the card', () => {
+  const VIDEO = new TextEncoder().encode('mp4-bytes');
+
+  it.each([
+    [FLASHVSR.slug, '2'], // a range without a default: the smallest factor
+    [FLASHVSR_DEFAULT.slug, '3'], // the card's default factor
+    [ONLY_MAX.slug, '4'], // only an upper end: that one
+  ])('a model with a range gets scale (%s -> %s), the job and both quote forms alike', async (model, scale) => {
+    const { client, mock } = setup();
+    await client.video.upscale({ model, video: VIDEO });
+    await client.video.upscalePrice({ model, video: VIDEO });
+    const [job, quote] = lastTwo(mock);
+    expect(cardFields(job, UPSCALE_KEYS)).toEqual({ scale });
+    expect(cardFields(quote, UPSCALE_KEYS)).toEqual(cardFields(job, UPSCALE_KEYS));
+    await client.video.upscalePrice({ model, width: 640, height: 360, duration: 5 });
+    expect(mock.last.json).toEqual({ model, width: 640, height: 360, duration: 5, scale: Number(scale) });
+  });
+
+  it('a fixed-factor model gets no scale', async () => {
+    const { client, mock } = setup();
+    await client.video.upscale({ model: REALESRGAN_VID.slug, video: VIDEO });
+    expect(formFields(mock.last.form)).toEqual({ model: REALESRGAN_VID.slug });
+    await client.video.upscalePrice({ model: REALESRGAN_VID.slug, width: 640, height: 360, duration: 5 });
+    expect(mock.last.json).not.toHaveProperty('scale');
+  });
+
+  it('a scale the caller sets wins', async () => {
+    const { client, mock } = setup();
+    await client.video.upscale({ model: FLASHVSR.slug, video: VIDEO, scale: 4 });
+    expect(formFields(mock.last.form)).toMatchObject({ scale: '4' });
+  });
+
+  it('nothing is filled with fillModelDefaults off', async () => {
+    const mock = new MockFetch().on('POST', /.*/, submitted());
+    const client = makeClient(mock, { fillModelDefaults: false });
+    await client.video.upscale({ model: FLASHVSR.slug, video: VIDEO });
+    expect(formFields(mock.last.form)).toEqual({ model: FLASHVSR.slug });
+    expect(mock.callsTo('models')).toHaveLength(0);
+  });
+});
+
+describe('TTS without a lang keeps the card default voice', () => {
+  it('a request whose lang stays unset sends the card voice (models that list languages included)', async () => {
+    const { client, mock } = setup();
+    await client.audio.synthesize({ text: 'hi', model: TTS_NO_LANG_DEFAULT.slug });
+    expect(mock.last.json).toMatchObject({ voice: 'v_default' });
+    expect(mock.last.json).not.toHaveProperty('lang');
+    await client.audio.synthesize({ text: 'hi', model: TTS_NO_LANG_DEFAULT.slug, lang: 'en' });
+    expect(mock.last.json).toMatchObject({ voice: 'v_en', lang: 'en' });
   });
 });

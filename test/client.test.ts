@@ -263,29 +263,47 @@ describe('Retry-After cap (maxRetryAfter)', () => {
     expect(http().shouldRetry(new RateLimitError('rl', { retryAfter: 5 }), 0)).toBe(5000);
   });
 
-  it('caps a huge value', () => {
-    expect(http().shouldRetry(new RateLimitError('rl', { retryAfter: 3600 }), 0)).toBe(60_000);
+  it('does not retry a value over the cap (thrown at once instead of retried early)', () => {
+    expect(http().shouldRetry(new RateLimitError('rl', { retryAfter: 3600 }), 0)).toBeUndefined();
+    expect(http().shouldRetry(new RateLimitError('rl', { retryAfter: 60 }), 0)).toBe(60_000);
   });
 
   it('is configurable', () => {
-    expect(http(45_000).shouldRetry(new RateLimitError('rl', { retryAfter: 3600 }), 0)).toBe(45_000);
+    expect(http(45_000).shouldRetry(new RateLimitError('rl', { retryAfter: 30 }), 0)).toBe(30_000);
+    expect(http(45_000).shouldRetry(new RateLimitError('rl', { retryAfter: 46 }), 0)).toBeUndefined();
   });
 
   it('has a 1 s floor', () => {
     expect(http().shouldRetry(new RateLimitError('rl', { retryAfter: 0 }), 0)).toBe(1000);
   });
 
-  it('applies to the actual sleep', async () => {
+  it('a long Retry-After is thrown without sleeping, with the server value', async () => {
     const mock = new MockFetch().on(
       'GET',
       BALANCE,
       { status: 429, json: { message: 'x' }, headers: { 'Retry-After': '86400' } },
       balance(),
     );
-    const client = makeClient(mock, { maxRetryAfter: 10 });
+    const client = makeClient(mock, { maxRetryAfter: 10_000 });
+    const sleeps = recordSleeps(client);
+    const err = await client.balance().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RateLimitError);
+    expect((err as RateLimitError).retryAfter).toBe(86400);
+    expect(sleeps).toEqual([]);
+    expect(mock.calls).toHaveLength(1);
+  });
+
+  it('a Retry-After within the cap is slept on', async () => {
+    const mock = new MockFetch().on(
+      'GET',
+      BALANCE,
+      { status: 429, json: { message: 'x' }, headers: { 'Retry-After': '2' } },
+      balance(),
+    );
+    const client = makeClient(mock, { maxRetryAfter: 10_000 });
     const sleeps = recordSleeps(client);
     await client.balance();
-    expect(sleeps).toEqual([10]);
+    expect(sleeps).toEqual([2000]);
   });
 
   it('never retries once attempts are exhausted', () => {

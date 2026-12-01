@@ -4,6 +4,100 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0]
+
+Servers that act for many users (one client per request) can now do everything through the public
+API: raw requests with `client.request()`, a shared model catalogue cache, a bounded 429 policy and
+the request helpers. Several request rules now match the Python SDK: video upscale fills `scale`
+from the model card, ids and raw request paths are checked before they go into a URL, and the SDK no
+longer copies API limits it does not need.
+
+### Breaking changes
+
+Pre-1.0, so a minor release. Details in Changed and Fixed below.
+
+- A 429 whose `Retry-After` is longer than `maxRetryAfter` is thrown at once as `RateLimitError`
+  instead of sleeping `maxRetryAfter` and retrying early.
+- Ids that could reach another endpoint are refused locally (`Error`): `jobs.get()` /
+  `jobs.status()` / `new Job()` and the `keys` methods accept only ids made of letters, digits, `-`
+  and `_` (they used to be percent-encoded).
+- `JobResult.progress` is `null` when the status response has none (it used to default to `0`).
+- Webhook lengths are no longer checked locally: a value of a length the API refuses is its 422
+  (`ValidationError`) instead of an `Error`.
+- `ts_level` or `diarize` send `include_ts: true` even over an explicit `include_ts: false`.
+- `video.animate()` no longer refuses many reference files locally; the API's 422 states its limit.
+- A discovered realtime `auth_endpoint` on another origin than the API is ignored with a warning
+  (`{baseUrl}/broadcasting/auth` is used) instead of being used (`https://`) or refused with
+  `RealtimeError` (plain `http://`).
+- Requests change where card defaults were fixed: video upscale sends `scale` for models with a
+  scale range, and `video.generatePrice()` no longer sends `prompt`, `seed` or `negative_prompt`.
+
+### Added
+
+- `client.request(method, path, { json, data, files, params, timeout, signal })`: a raw request to
+  any endpoint (for endpoints without a typed method yet), with the typed methods' auth, error
+  mapping and retry policy. `path` is relative to the API prefix; a full URL, a `.` / `..` segment
+  (also percent-encoded or as `..;x`), a backslash, a control character, a query or a fragment
+  throws, and `method` must be GET, POST, PUT, PATCH, DELETE, HEAD or OPTIONS, so the API key is only
+  ever sent to `baseUrl`. Returns the parsed JSON body (`{}` when empty), not unwrapped. Errors of the
+  synchronous transcription and web endpoints are recognised by `isSyncTranscriptionUnavailable()` /
+  `isWebUnavailable()`.
+- `ModelCardCache` and the `modelCache` / `modelCacheKey` client options: a model catalogue cache
+  that many clients can share, so a server that builds a client per user fetches each account's
+  catalogue once instead of once per client. One catalogue per API key and `baseUrl` (or per
+  `modelCacheKey`, e.g. an authenticated account id), stored under an HMAC, never the raw key;
+  bounded (`maxEntries`, least recently used evicted, with keys that never loaded held apart in
+  `maxUnconfirmed`); one fetch per key at a time; `ttl`, `missCooldown` and `retryCooldown` are its
+  settings. Without it every client keeps its own catalogue, as before.
+- `client.models.cachedList()` and `cachedGet(slug)`: the models from the client's model cache (no
+  request while it is fresh). They throw the fetch error (a fresh copy per call, without its cause)
+  when no catalogue could be loaded.
+- `postRateLimitRetries` client option: how often a POST, PUT, PATCH or DELETE refused with 429 is
+  sent again (default: `maxRetries`, as before; `0` throws the first 429). GET is not affected.
+- `DeapiError.detail`: the message followed by every field error the API listed
+  (`message [field: error; field: error]`); the API's own 422 message names only the first.
+  `formatErrorDetail(message, errors)` builds the same text. `message`, `errors` and the error
+  classes are unchanged.
+- `formBool()` and `webhookFields()` are exported for requests built by hand.
+
+### Changed
+
+- `maxRetryAfter` is now "do not wait longer than this; throw": a 429 asking for longer is thrown at
+  once (with the server's `retryAfter`), since an early retry would only be refused again.
+- Webhook lengths are left to the API (a change of its rules needs no SDK release). A secret
+  without a URL, or a URL that is not https, still throws before anything is sent.
+- `ts_level` or `diarize` always send `include_ts: true` (transcription jobs, their quotes and
+  `transcribeSync()`): without timestamps the API drops `ts_level` back to segments and returns none,
+  and it turns them on for `diarize` itself, so the request and its quote now say what the API does.
+- `JobResult.status`: `failed`, which the current API does not send, is read as `error`, so a payload
+  that uses it ends a wait as a failure. `progress` is `null` when the response has none, so "no
+  progress reported" can be told from 0.
+- `video.animate()` no longer checks the number of `ref_images` / `ref_videos` / `ref_audios`
+  against copies of the API's limits; every file is sent and the API's 422 states its limit (the
+  model card lists `max_ref_images`, `max_ref_videos`, `max_ref_audios`, `max_ref_files`).
+- `video.generatePrice()` takes what its endpoint takes (`model`, `width`, `height`, `frames`, `fps`,
+  `steps`, `guidance`), filled from the card exactly as for `generate()`. `prompt` is no longer
+  required; `prompt`, `seed` and `negative_prompt` are still accepted (deprecated) but not sent.
+- A text-to-speech request whose `lang` stays unset (no card default) keeps the card's default
+  voice, also on models that list their languages.
+
+### Fixed
+
+- `video.upscale()` and `upscalePrice()` fill an unset `scale` from the model card. A model with a
+  `min_scale` / `max_scale` range requires it, so leaving it unset was a 422 although the docs said
+  the smallest factor would be used. Now the card's default factor is sent, else the smallest of the
+  range, for the job and its quote alike. Models without a range (fixed factor) get no `scale`.
+- Ids are validated before they go into a URL: a job request id or an API key id with anything but
+  letters, digits, `-` and `_` throws `Error`, so an id such as `..` can no longer reach another
+  endpoint (percent-encoding did not stop a `.` / `..` segment).
+- A file's `contentType` with a line break or another control character throws instead of being
+  written into the multipart part's headers.
+- Realtime: the channel authorization (which carries the API key) is only sent to a discovered
+  `auth_endpoint` with the API's own origin (scheme, host and port of `baseUrl`); any other is
+  ignored with a warning and `{baseUrl}/broadcasting/auth` is used.
+- Error text built from a response body is cut to 2000 characters, ending in an ellipsis, so an
+  unexpected body such as an HTML error page stays bounded.
+
 ## [0.1.3] - 2026-12-01
 
 ### Changed

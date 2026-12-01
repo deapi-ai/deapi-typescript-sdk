@@ -68,7 +68,7 @@ export interface TranscribeSyncParams {
   source_file: FileInput;
   /** Defaults to {@link SYNC_TRANSCRIPTION_MODEL}. */
   model?: string | undefined;
-  /** Return timestamped `segments`. Implied when `ts_level` is set. */
+  /** Return timestamped `segments`. Sent as `true` whenever `ts_level` is set. */
   include_ts?: boolean | undefined;
   /** `segment` (default) or `word` (segments then carry `words`). */
   ts_level?: SyncTimestampLevel | (string & {}) | undefined;
@@ -103,12 +103,13 @@ const isSet = <T>(v: T | null | undefined): v is T => v !== undefined && v !== n
 /**
  * Fields shared by the job and price payloads (unset values dropped).
  *
- * `ts_level` and `diarize` only mean something with timestamps on (the API drops `ts_level`
- * silently without them), so asking for either turns `include_ts` on unless the caller set it.
+ * `ts_level` and `diarize` only mean something with timestamps on: the API turns timestamps on for
+ * `diarize` itself, and without them silently drops `ts_level` back to segments and returns no
+ * timestamps. So asking for either sends `include_ts: true`, also over an explicit `false`.
  */
 function transcriptionFields(params: TranscriptionPriceParams): Fields {
   let includeTs = params.include_ts;
-  if (!isSet(includeTs) && (params.ts_level || params.diarize)) includeTs = true;
+  if (params.ts_level || params.diarize) includeTs = true;
   return dropNone({
     model: params.model,
     include_ts: includeTs,
@@ -155,7 +156,7 @@ function buildSync(params: TranscribeSyncParams): PostOptions {
   }
   if (!isSet(params.source_file)) throw new Error("'source_file' is required.");
   let includeTs = params.include_ts;
-  if (!isSet(includeTs) && params.ts_level) includeTs = true;
+  if (params.ts_level) includeTs = true; // a level means nothing without timestamps
   const fields = dropNone({
     model: params.model ?? SYNC_TRANSCRIPTION_MODEL,
     include_ts: includeTs,
