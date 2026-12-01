@@ -7,7 +7,7 @@
  */
 
 /**
- * `none` / `minimal` turn reasoning off; `max` is the deepest. Not every model accepts every level
+ * `none` turns reasoning off on most models; `max` is the deepest. Not every model accepts every level
  * (the API answers 400 with the supported list).
  */
 export type ReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';

@@ -435,7 +435,9 @@ const models = await client.chat.models();
 
 Tools (`tools`, `tool_choice`), `response_format` (JSON mode and JSON schema) and images in user
 messages (`{ type: 'image_url', image_url: { url } }`) work as in the OpenAI API, where the model
-supports them (`supported_parameters`, `architecture.input_modalities`). Some models return
+supports them (`supported_parameters`, `architecture.input_modalities`). Not every model takes
+`tool_choice: 'required'` (or a named function) or `stop` (some only with `reasoning_effort: 'none'`),
+even where `supported_parameters` lists them; the API answers those with a 400 that says why. Some models return
 `reasoning_details`; send them back in the next assistant message. Errors map to the usual
 classes (`AuthenticationError`, `PaymentRequiredError`, `RateLimitError`, ...). Chat requests are
 never retried automatically, not even after a 429: a retried completion is billed again. Without a
