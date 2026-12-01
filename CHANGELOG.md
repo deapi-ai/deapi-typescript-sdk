@@ -12,6 +12,9 @@ All notable changes to this project are documented in this file. The format foll
   were removed. Error handling for a 404 / 422 on `model` is unchanged:
   `isSyncTranscriptionUnavailable(err)` still recognises both, and the hint added to the error
   message now says fast transcription "is not available for this request".
+- Development tooling updated to TypeScript 7, vitest 5 and tsup 9. Building and testing the SDK
+  now needs Node.js 22.18 or newer. The published package is unaffected: it still has zero runtime
+  dependencies and supports Node.js 20.16+, and CI runs the built files on Node.js 20.
 
 ## [0.1.2] - 2026-11-30
 

@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import {
   AuthenticationError,
   RealtimeError,
   type DeapiClient,
+  type Logger,
   type Realtime,
   type RealtimeOptions,
   type RealtimeStateChange,
@@ -17,7 +18,7 @@ const AUTH_PATH = '/broadcasting/auth';
 let server: FakePusherServer;
 let mock: MockFetch;
 let client: DeapiClient;
-let warn: ReturnType<typeof vi.fn>;
+let warn: Mock<Logger['warn']>;
 const savedAuthUrl = process.env.DEAPI_WS_AUTH_URL;
 
 const signAuth = (req: RecordedRequest): MockResponse => ({
@@ -28,7 +29,7 @@ beforeEach(() => {
   delete process.env.DEAPI_WS_AUTH_URL;
   server = new FakePusherServer({ appKey: APP_KEY });
   mock = new MockFetch();
-  warn = vi.fn();
+  warn = vi.fn<Logger['warn']>();
   client = makeClient(mock, { logger: { warn, debug: () => {} } });
 });
 

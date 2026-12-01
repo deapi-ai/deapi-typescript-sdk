@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import * as sdk from '../src/index.js';
 import {
   AuthenticationError,
   DeapiClient,
   RealtimeError,
   parseWebSocketConfig,
+  type Logger,
   type Realtime,
   type RealtimeOptions,
   type RealtimeStateChange,
@@ -68,7 +69,7 @@ async function until(predicate: () => boolean, timeout = 5000): Promise<void> {
 let server: FakePusherServer;
 let mock: MockFetch;
 let client: DeapiClient;
-let warn: ReturnType<typeof vi.fn>;
+let warn: Mock<Logger['warn']>;
 let socketUrls: string[];
 const savedEnv: Record<string, string | undefined> = {};
 
@@ -79,7 +80,7 @@ beforeEach(() => {
   }
   server = new FakePusherServer({ appKey: APP_KEY });
   mock = new MockFetch();
-  warn = vi.fn();
+  warn = vi.fn<Logger['warn']>();
   client = makeClient(mock, { logger: { warn, debug: () => {} } });
   socketUrls = [];
 });

@@ -60,7 +60,7 @@
     "node": ">=20.16"
   },
   "scripts": {
-    "build": "tsup",
+    "build": "node --import ./scripts/tsup-typescript6.mjs node_modules/tsup/dist/cli-default.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -75,12 +75,13 @@
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.2",
-    "@types/node": "^20.19.0",
+    "@types/node": "^26.6.11",
+    "@typescript/typescript6": "^6.0.2",
     "publint": "^0.3.12",
-    "tsup": "^8.5.1",
+    "tsup": "^9.0.0",
     "tsx": "^4.23.15",
-    "typescript": "^5.9.3",
-    "vitest": "^3.2.7"
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
   },
   "publishConfig": {
     "access": "public"

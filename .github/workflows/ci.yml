@@ -19,8 +19,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 20.16 is the minimum (process.getBuiltinModule); 20 = latest 20.x
-        node-version: ['20.16', 20, 22, 24]
+        # The development tools (vitest, tsup) need Node.js 22.18+; the published package still
+        # supports Node.js 20.16+, which the node20-runtime job checks against the built files.
+        node-version: ['22.18', 22, 24]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,3 +63,29 @@ jobs:
         run: npm run check:runtime
       - name: Packed files
         run: npm pack --dry-run
+
+  node20-runtime:
+    name: built package on Node ${{ matrix.node-version }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # 20.16 is the minimum (process.getBuiltinModule); 20 = latest 20.x
+        node-version: ['20.16', 20]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: Build (Node 22)
+        run: npm run build
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node-version }}
+      - name: Smoke test of the built files (no dev dependencies)
+        run: node scripts/smoke-dist.mjs
