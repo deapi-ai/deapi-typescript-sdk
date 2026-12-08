@@ -351,7 +351,7 @@ const price = await client.video.describePrice({
   video_url?: string,
   video_file?: FileInput,
   duration_seconds?: number,
-  platform?: string,                   // youtube | twitter | twitch | kick | tiktok; only with duration_seconds
+  platform?: string,                   // youtube | twitter | twitch | kick | tiktok | instagram; only with duration_seconds
   preset?: string,
   include_metadata?: boolean,
 });
