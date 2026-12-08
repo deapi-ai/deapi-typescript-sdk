@@ -37,7 +37,7 @@ export interface TranscriptionPriceParams {
   diarize?: boolean | undefined;
   lang?: string | undefined;
   include_metadata?: boolean | undefined;
-  /** Source platform (e.g. `tiktok`); matters only when quoting from `duration_seconds`. */
+  /** Source platform (e.g. `tiktok` or `instagram`); matters only when quoting from `duration_seconds`. */
   platform?: string | undefined;
   source_url?: string | undefined;
   source_file?: FileInput | undefined;
@@ -286,8 +286,8 @@ export class Transcription {
    * Calculate the price of a transcription.
    *
    * Pass the same `ts_level` / `diarize` / `lang` / `include_metadata` you will pass to
-   * `create()`: a quote that omits them comes in under the real charge. `platform` (e.g. `tiktok`)
-   * matters only when quoting from `duration_seconds`.
+   * `create()`: a quote that omits them comes in under the real charge. `platform`
+   * (e.g. `tiktok` or `instagram`) matters only when quoting from `duration_seconds`.
    */
   async createPrice(params: TranscriptionPriceParams, options: RequestCallOptions = {}): Promise<PriceResult> {
     const body = buildPrice(params);

@@ -97,7 +97,7 @@ export interface VideoFromAudioPriceParams {
 /** Parameters of {@link Video.describe}. Pass exactly one of `video_url` / `video_file`. */
 export interface VideoDescribeParams extends WebhookParams {
   model: string;
-  /** YouTube, Twitter/X, Twitch, Kick or TikTok URL. */
+  /** YouTube, Twitter/X, Twitch, Kick, TikTok or Instagram URL. */
   video_url?: string | undefined;
   /** An uploaded video file. */
   video_file?: FileInput | undefined;
@@ -119,7 +119,7 @@ export interface VideoDescribePriceParams {
   video_file?: FileInput | undefined;
   /** Video length in **seconds** (API wire field). */
   duration_seconds?: number | undefined;
-  /** `youtube` | `twitter` | `twitch` | `kick` | `tiktok`; only with `duration_seconds`. */
+  /** `youtube` | `twitter` | `twitch` | `kick` | `tiktok` | `instagram`; only with `duration_seconds`. */
   platform?: string | undefined;
   preset?: string | undefined;
   include_metadata?: boolean | undefined;
@@ -294,7 +294,7 @@ export class Video {
    *
    * Produces a timestamped index of what happens on screen (events, scenes, metadata); it reads the
    * picture, not the audio (use `client.transcription` for speech). Pass exactly one source:
-   * `video_url` (YouTube, Twitter/X, Twitch, Kick, TikTok) or `video_file` (file upload).
+   * `video_url` (YouTube, Twitter/X, Twitch, Kick, TikTok, Instagram) or `video_file` (file upload).
    *
    * `preset` is honoured only by models whose card has `supports_presets` (`available_presets`
    * lists the choices: `fast`, `balanced`, `detail`). `include_metadata` adds source metadata to the
@@ -320,9 +320,9 @@ export class Video {
    * Calculate the price of a video description.
    *
    * Pass exactly one source: `video_url`, `video_file` or `duration_seconds`. `platform`
-   * (`youtube`, `twitter`, `twitch`, `kick`, `tiktok`) is only accepted with `duration_seconds`;
-   * TikTok is priced on a fixed card by length (max 10 minutes) and a TikTok URL cannot be quoted,
-   * so quote it by duration. Use the same `preset` / `include_metadata` as the job.
+   * (`youtube`, `twitter`, `twitch`, `kick`, `tiktok`, `instagram`) is only accepted with
+   * `duration_seconds`; TikTok and Instagram are priced on a fixed card by length (max 10 minutes)
+   * and their URLs cannot be quoted, so quote them by duration. Use the same `preset` / `include_metadata` as the job.
    *
    * @throws Error when not exactly one source is given, or `platform` comes without `duration_seconds`.
    */
