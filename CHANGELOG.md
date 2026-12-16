@@ -4,6 +4,26 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-16
+
+Fixes `ModelRetiredError` for chat models.
+
+### Fixed
+
+- A retired chat model (HTTP 410 from the OpenAI-compatible API) now fills `retiredAt` and
+  `replacement` on `ModelRetiredError`. The API nests them inside `error`; the SDK read them only
+  from the top level of the body, so they were empty for chat. The top level is still read first.
+
+### Added
+
+- `ChatModel.deprecation_date` (`YYYY-MM-DD`): set by `chat.models()` for a model with a scheduled
+  retirement.
+
+### Documentation
+
+- The Python comparison table no longer claims the Python SDK lacks `chat`, `web`, `transcribe_sync`,
+  `job_price` and `ModelRetiredError` (Python SDK 0.8 has them).
+
 ## [0.2.0] - 2026-12-01
 
 Servers that act for many users (one client per request) can now do everything through the public

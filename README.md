@@ -927,7 +927,7 @@ try {
 
 A retired model answers HTTP 410 with code `model_retired` before anything is created or charged:
 `ModelRetiredError` carries the server's message, `retiredAt` and `replacement` (the model to use
-instead, or `null`). Other 410 responses are a plain `DeapiError` with `statusCode` 410.
+instead, or `null`), for the OpenAI-compatible chat API as well as the native one. Other 410 responses are a plain `DeapiError` with `statusCode` 410.
 
 Order matters: test subclasses before their parents (`InsufficientBalanceError` before
 `ValidationError`, `KeyLimitExceededError` before `PaymentRequiredError`). Catch
@@ -1248,7 +1248,6 @@ memory only, lists models, quotes a price and generates an image with real-time 
 | `client.realtime(client_id=None, ws_url=..., app_key=...)` | `client.realtime(clientId?, { wsUrl, appKey, authUrl, ... })` or `client.realtime({ ... })` |
 | `client.websocket_config()`; `cfg.connection.url` is a property | `await client.websocketConfig()`; `cfg.connection.url` is a field computed by the SDK |
 | `pip install "deapi-sdk[ws]"` | global `WebSocket` (Node.js 22+) or `ws` |
-| Python SDK 0.6.1 has no `chat`, `web`, `transcribe_sync`, `job_price` or `ModelRetiredError` | `client.chat`, `client.web`, `transcribeSync()`, `jobPrice()` and `ModelRetiredError` are in the TypeScript SDK |
 
 ## Examples
 

@@ -225,6 +225,8 @@ export interface ChatModel {
   architecture?: { input_modalities?: string[]; output_modalities?: string[]; [key: string]: unknown };
   top_provider?: { context_length?: number; max_completion_tokens?: number; [key: string]: unknown };
   supported_parameters?: string[];
+  /** `YYYY-MM-DD`: the date a scheduled retirement takes effect; absent when none is planned. */
+  deprecation_date?: string;
   pricing: ChatModelPricing;
   [key: string]: unknown;
 }

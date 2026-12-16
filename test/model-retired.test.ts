@@ -56,6 +56,43 @@ describe('HTTP 410 model_retired', () => {
     expect((err as ModelRetiredError).replacement).toBe('new-chat');
   });
 
+  it('reads retired_at and replacement from the OpenAI error envelope', async () => {
+    const mock = new MockFetch().on('POST', '/v1/chat/completions', {
+      status: 410,
+      json: {
+        error: {
+          message: 'Model old-chat has been retired. Use new-chat instead.',
+          type: 'invalid_request_error',
+          param: 'model',
+          code: 'model_retired',
+          retired_at: '2026-12-30',
+          replacement: 'new-chat',
+        },
+      },
+    });
+    const err = await makeClient(mock)
+      .chat.completions.create({ model: 'old-chat', messages: [{ role: 'user', content: 'hi' }] })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ModelRetiredError);
+    const e = err as ModelRetiredError;
+    expect(e.code).toBe('model_retired');
+    expect(e.retiredAt).toBe('2026-12-30');
+    expect(e.replacement).toBe('new-chat');
+  });
+
+  it('has a null replacement in the OpenAI envelope when there is none', async () => {
+    const mock = new MockFetch().on('POST', '/v1/chat/completions', {
+      status: 410,
+      json: { error: { message: 'Model old-chat has been retired.', code: 'model_retired', retired_at: '2026-12-30', replacement: null } },
+    });
+    const err = await makeClient(mock)
+      .chat.completions.create({ model: 'old-chat', messages: [{ role: 'user', content: 'hi' }] })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ModelRetiredError);
+    expect((err as ModelRetiredError).retiredAt).toBe('2026-12-30');
+    expect((err as ModelRetiredError).replacement).toBeNull();
+  });
+
   it('leaves any other 410 a plain DeapiError', async () => {
     const mock = new MockFetch().on('GET', 'jobs/abc', { status: 410, json: { message: 'Gone' } });
     const err = await makeClient(mock).jobs.status('abc').catch((e: unknown) => e);
