@@ -579,7 +579,8 @@ const models: ChatModel[] = await client.chat.models(options?);
 models are listed there too, without it). Each has `id`, `context_length`,
 `top_provider.max_completion_tokens`, `architecture.input_modalities`, `supported_parameters` and
 `pricing` (`prompt`, `completion`, `input_cache_read`, `input_cache_write`: USD per token as decimal
-strings).
+strings). A model with a scheduled retirement also has `deprecation_date` (`YYYY-MM-DD`); once that
+date passes, requests for it fail with `ModelRetiredError`.
 
 The official `openai` package also works against `https://oai.deapi.ai/v1` with a deAPI key.
 

@@ -582,12 +582,16 @@ export class HttpClient {
       throw new PermissionDeniedError(msg, base);
     }
     if (status === 404) throw new NotFoundError(msg, base);
-    if (status === 410 && (code === 'model_retired' || 'retired_at' in body)) {
+    if (status === 410 && (code === 'model_retired' || 'retired_at' in body || (nested && 'retired_at' in nested))) {
+      // The native API puts retired_at / replacement at the top level, the OpenAI-compatible API
+      // inside "error". Read the top level first, then the envelope.
+      const retiredAt = typeof body.retired_at === 'string' ? body.retired_at : nested?.retired_at;
+      const replacement = typeof body.replacement === 'string' && body.replacement ? body.replacement : nested?.replacement;
       throw new ModelRetiredError(msg, {
         ...base,
         code: code ?? 'model_retired',
-        retiredAt: typeof body.retired_at === 'string' ? body.retired_at : undefined,
-        replacement: typeof body.replacement === 'string' && body.replacement ? body.replacement : null,
+        retiredAt: typeof retiredAt === 'string' ? retiredAt : undefined,
+        replacement: typeof replacement === 'string' && replacement ? replacement : null,
       });
     }
     if (status === 413) throw new PayloadTooLargeError(msg, base);
